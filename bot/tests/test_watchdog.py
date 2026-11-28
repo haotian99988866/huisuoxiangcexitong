@@ -1,5 +1,6 @@
 import sys
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,6 +14,11 @@ from deploy import watchdog
 
 
 class WatchdogTests(unittest.TestCase):
+    def setUp(self):
+        self.customer_ai_env = patch.dict(os.environ, {"CUSTOMER_AI_ENABLED": "0"})
+        self.customer_ai_env.start()
+        self.addCleanup(self.customer_ai_env.stop)
+
     def test_inventory_includes_relative_preview_using_listening_process_id(self):
         row = {
             "ProcessId": 15752,
@@ -30,6 +36,7 @@ class WatchdogTests(unittest.TestCase):
         self.assertIn("$_.LocalPort -eq 4173", query)
         self.assertIn("$previewPids -contains $_.ProcessId", query)
         self.assertIn("$_.Name -eq 'node.exe'", query)
+        self.assertIn("$_.Name -eq 'ollama.exe'", query)
         self.assertEqual(rows, [row])
         self.assertTrue(watchdog.classify_processes(rows)["preview"])
 
@@ -43,6 +50,14 @@ class WatchdogTests(unittest.TestCase):
         ]
         self.assertEqual(set(watchdog.classify_processes(rows)), watchdog.EXPECTED_ROLES)
         self.assertTrue(all(watchdog.classify_processes(rows).values()))
+
+    def test_customer_ai_role_is_optional_and_classified_when_enabled(self):
+        with patch.object(watchdog, "load_dotenv"), \
+                patch.dict("os.environ", {"CUSTOMER_AI_ENABLED": "1"}):
+            roles = watchdog.classify_processes([
+                {"Name": "ollama.exe", "CommandLine": '"C:\\Ollama\\ollama.exe" serve'},
+            ])
+        self.assertTrue(roles["customer_ai"])
 
     def test_detects_http_failures_without_treating_live_processes_as_missing(self):
         rows = [
@@ -75,6 +90,14 @@ class WatchdogTests(unittest.TestCase):
         self.assertEqual(start.call_args_list[0].args, (watchdog.START_LOCAL, 480))
         self.assertEqual(start.call_args_list[1].args,
                          (watchdog.START_CHANNEL_SYNC, 150))
+
+    def test_missing_customer_ai_uses_local_start_script(self):
+        roles = {role: True for role in watchdog.EXPECTED_ROLES}
+        roles["customer_ai"] = False
+        with patch.object(watchdog, "run_recovery_script", return_value=0) as start:
+            attempts = watchdog.recover_missing(roles)
+        self.assertEqual(attempts, ["本地 AI 助手"])
+        start.assert_called_once_with(watchdog.START_LOCAL, 480)
 
     def test_channel_sync_recovery_starts_full_mode(self):
         response = MagicMock(returncode=0)
