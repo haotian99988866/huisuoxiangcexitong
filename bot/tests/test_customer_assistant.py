@@ -30,6 +30,38 @@ class AssistantTests(unittest.TestCase):
         with patch.dict("os.environ", {"CUSTOMER_AI_ENABLED": "true"}):
             self.assertTrue(assistant.is_enabled())
 
+    def test_greeting_offers_delivery_or_venue_without_calling_model_or_api(self):
+        bot = Mock()
+        self.message.text = "在吗？"
+        with patch.object(assistant, "_load_venues") as load_venues:
+            self.assertTrue(assistant.handle_message(bot, self.message))
+        load_venues.assert_not_called()
+        self.assertEqual(
+            bot.send_message.call_args.args[1],
+            "在的，请问你需要外送还是会所？",
+        )
+
+    def test_delivery_selection_lists_current_api_price_tiers(self):
+        bot = Mock()
+        self.message.text = "外送有什么价位"
+        delivery_venues = [
+            {
+                "id": venue_id,
+                "name": f"西港{price}💲外送",
+                "categoryLabel": f"{price}💲",
+                "technician_list": [],
+                "service_items": [],
+                "delivery_posts": [],
+            }
+            for venue_id, price in ((7, 170), (8, 180), (9, 160))
+        ]
+        with patch.object(assistant, "_load_venues", return_value=delivery_venues):
+            self.assertTrue(assistant.handle_message(bot, self.message))
+        answer = bot.send_message.call_args.args[1]
+        self.assertIn("90 分钟", answer)
+        self.assertIn("170💲、180💲、160💲", answer)
+        self.assertIn("你需要哪一个价位", answer)
+
     def test_rejects_non_loopback_ollama_endpoint(self):
         with patch.dict("os.environ", {"CUSTOMER_AI_OLLAMA_URL": "http://example.com:11434"}):
             with self.assertRaises(assistant.AssistantUnavailable):
@@ -113,6 +145,21 @@ class AssistantTests(unittest.TestCase):
             self.assertTrue(assistant.handle_message(bot, self.message))
         self.assertIn("当前可核实价目", bot.send_message.call_args.args[1])
 
+    def test_approved_local_example_answers_a_similar_stable_question(self):
+        bot = Mock()
+        self.message.text = "可以开发票吗"
+        with patch.object(
+            assistant.customer_learning,
+            "find_similar_answer",
+            return_value="目前暂不支持开发票。",
+        ), patch.object(assistant, "_load_venues") as load_venues:
+            self.assertTrue(assistant.handle_message(bot, self.message))
+        load_venues.assert_not_called()
+        self.assertEqual(
+            bot.send_message.call_args.args[1],
+            "目前暂不支持开发票。",
+        )
+
     def test_missing_price_data_falls_back_to_relay(self):
         bot = Mock()
         self.message.text = "大浪多少钱"
@@ -139,6 +186,8 @@ class AssistantTests(unittest.TestCase):
         bot = Mock()
         self.message.text = "我有其他事情想咨询"
         with patch.object(assistant, "_load_venues", return_value=self.venues), \
+                patch.object(assistant.customer_learning, "find_similar_answer",
+                             return_value=None), \
                 patch.object(assistant, "_classify", return_value={
                     "intent": "other", "venue_id": None,
                 }):

@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import re
 import threading
@@ -9,6 +10,7 @@ from urllib.parse import urlparse
 import requests
 from telebot import types
 
+import customer_learning
 from welcome import DELIVERY_URL, VENUE_URL
 
 VENUES_API_URL = "http://127.0.0.1:8000/webhook"
@@ -18,6 +20,7 @@ MAX_MESSAGE_LENGTH = 500
 CONTEXT_TTL_SECONDS = 600
 _context = {}
 _context_lock = threading.Lock()
+logger = logging.getLogger(__name__)
 
 
 class AssistantUnavailable(RuntimeError):
@@ -229,7 +232,7 @@ def _rule_intent(text):
         normalized,
     )
     price = re.search(
-        r"价钱|价格|价目|收费|怎么收|多少钱|什么价|费用|会员价|半场|"
+        r"价钱|价位|价格|价目|报价|收费|怎么收|多少钱|什么价|费用|会员价|半场|"
         r"45分钟|90分钟",
         normalized,
     )
@@ -246,6 +249,25 @@ def _rule_intent(text):
         if found
     ]
     return matches[0] if len(matches) == 1 else None
+
+
+def _is_greeting(text):
+    normalized = re.sub(r"[\s，。！？,.!?、]+", "", text.casefold())
+    return normalized == "在吗"
+
+
+def _is_delivery_price_overview(text, intent):
+    normalized = re.sub(r"[\s，。！？,.!?、]+", "", text.casefold())
+    if not any(term in normalized for term in ("外送", "外卖")):
+        return False
+    if intent in {"attendance", "navigation"}:
+        return False
+    if normalized in {
+        "外送", "外卖", "西港外送", "我要外送", "我想要外送", "我想外送",
+        "我需要外送",
+    }:
+        return True
+    return intent == "price"
 
 
 def _keyboard(*buttons):
@@ -350,6 +372,28 @@ def _render_price(bot, message, venue):
     return True
 
 
+def _render_delivery_price_overview(bot, message, venues):
+    prices = []
+    for venue in venues:
+        if venue.get("id") not in {7, 8, 9}:
+            continue
+        prices.extend(
+            option["price"]
+            for option in _price_options(venue)
+            if option.get("price") and option["price"] not in prices
+        )
+    if not prices:
+        return False
+    bot.send_message(
+        message.chat.id,
+        "西港外送目前 90 分钟价位：\n"
+        + "、".join(prices)
+        + "\n你需要哪一个价位？",
+        reply_markup=_keyboard(("查看西港外送", DELIVERY_URL)),
+    )
+    return True
+
+
 def _render_attendance(bot, message, venue):
     venue_id = venue["id"]
     if venue_id in {7, 8, 9}:
@@ -396,10 +440,27 @@ def handle_message(bot, message):
     text = message.text
     if not isinstance(text, str) or not text.strip() or len(text) > MAX_MESSAGE_LENGTH:
         return False
+    if _is_greeting(text):
+        bot.send_message(
+            message.chat.id,
+            "在的，请问你需要外送还是会所？",
+        )
+        return True
+    intent_from_rules = _rule_intent(text)
+    if intent_from_rules is None and not _is_delivery_price_overview(text, intent_from_rules):
+        try:
+            learned_answer = customer_learning.find_similar_answer(text)
+        except customer_learning.LearningStoreError as exc:
+            logger.warning("本地问答记忆暂不可用，继续普通意图识别：%s", exc)
+        else:
+            if learned_answer:
+                bot.send_message(message.chat.id, learned_answer)
+                return True
     venues = _load_venues()
     options = _venue_options(venues)
     previous = _get_context(message.from_user.id)
-    intent_from_rules = _rule_intent(text)
+    if _is_delivery_price_overview(text, intent_from_rules):
+        return _render_delivery_price_overview(bot, message, venues)
     classification = (
         {"intent": intent_from_rules, "venue_id": None}
         if intent_from_rules
