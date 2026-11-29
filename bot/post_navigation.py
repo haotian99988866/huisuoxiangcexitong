@@ -17,39 +17,76 @@ GROUP_ID = -1002165469154
 NEWS_CHANNEL_ID = -1002402734271
 NEWS_TEXT = "联系昊天 · 西港娱乐 · 会员充值"
 NEWS_BUTTONS = (
-    ("联系昊天", "https://t.me/haotian99988866"),
-    ("西港娱乐", "https://t.me/haotianzhaopian_bot"),
-    ("会员充值", "https://t.me/haotianzhaopian_bot?startapp=membership"),
+    ("联系昊天", "https://t.me/haotian99988866", "👤", "primary"),
+    ("西港娱乐", "https://t.me/haotianzhaopian_bot", "🎉", "success"),
+    ("会员充值", "https://t.me/haotianzhaopian_bot?startapp=membership", "💳", "success"),
 )
-NAVIGATION_TEXT = "🧭 西港生活服务导航\n会所 · 外送 · 资讯 · 影音，选择下方入口"
+VENUE_MENU_URL = "https://t.me/wnshs01/22455"
+DELIVERY_MENU_URL = "https://t.me/qihaogg01/24437"
+VENUE_MENU_TEXT = "🏨 会所导航\n选择下方入口直达频道"
+DELIVERY_MENU_TEXT = "🛵 外送导航\n选择下方入口"
+VENUE_BUTTON_ROWS = (
+    (("名玺按摩", "https://t.me/nhlg01", "💆", "success"),
+     ("名玺选妃", "https://t.me/mingxi03", "👑", "success"),
+     ("名玺KTV", "https://t.me/sbhui01", "🎤", "success")),
+    (("大浪会所", "https://t.me/dlts02", "🏢", "success"),
+     ("帝豪会所", "https://t.me/dihao02", "🏰", "success"),
+     ("五象会所", "https://t.me/haotianydl99988866", "🏢", "success")),
+    (("东南亚大事件", "https://t.me/haotiancm99988866", "", "primary"),
+     ("福利专区", "https://t.me/cryymk", "", "primary")),
+    (("昊天机器人助理", "https://t.me/haotianzhaopian_bot", "", "primary"),
+     ("联系昊天", "https://t.me/haotian99988866", "", "primary")),
+)
+DELIVERY_BUTTON_ROWS = (
+    (("170", "https://t.me/haotianws99988866", "🚘", "primary"),
+     ("180", "https://t.me/haotiantk99988866", "🚘", "primary"),
+     ("160", "https://t.me/jinb201", "🚘", "primary")),
+    (("返回主导航", "https://t.me/haotianyl99988866/14548", "", "success"),
+     ("昊天机器人助理", "https://t.me/haotianzhaopian_bot", "", "primary"),
+     ("联系昊天", "https://t.me/haotian99988866", "", "primary")),
+)
+NAVIGATION_TEXT = "西港生活服务导航\n会所 · 外送 · 资讯 · 影音，选择下方入口"
 ALBUM_QUIET_SECONDS = 20
 BUTTON_ROWS = (
-    (("活动与折扣专区", "https://t.me/haotianhd99988866"),),
-    (("名玺按摩", "https://t.me/nhlg01"), ("名玺选妃", "https://t.me/mingxi03"),
-     ("名玺KTV", "https://t.me/sbhui01")),
-    (("大浪会所", "https://t.me/dlts02"), ("五象会所", "https://t.me/haotianydl99988866"),
-     ("帝豪会所", "https://t.me/dihao02")),
-    (("170", "https://t.me/haotianws99988866"), ("180", "https://t.me/haotiantk99988866"),
-     ("160", "https://t.me/jinb201")),
-    (("西港订房", "https://t.me/wnshs01"), ("香烟保真", "https://t.me/haotianxp999888666")),
-    (("成人影音", "https://t.me/cryymk"), ("服务反馈", "https://t.me/+zuAAQWyth-xmN2Q1"),
-     ("昊天大事件", "https://t.me/haotiancm99988866")),
-    (("联系昊天", "https://t.me/haotian99988866"),
-     ("西港娱乐信息", "https://app.haotianzhushou.com/?module=venue")),
+    (("活动", "https://t.me/haotianhd99988866", "", "primary"),
+     ("服务反馈", "https://t.me/+zuAAQWyth-xmN2Q1", "", "primary")),
+    (("外送", DELIVERY_MENU_URL, "", "success"),
+     ("福利专区", "https://t.me/cryymk", "", "primary"),
+     ("会所", VENUE_MENU_URL, "", "success")),
+    (("东南亚大事件（无广告版）", "https://t.me/haotiancm99988866", "", "primary"),),
+    (("昊天机器人助理", "https://t.me/haotianzhaopian_bot", "", "primary"),
+     ("联系昊天", "https://t.me/haotian99988866", "", "primary")),
 )
+
+
+def _button(text, url, icon, style):
+    label = f"{icon} {text}" if icon else text
+    return types.InlineKeyboardButton(label, url=url, style=style)
+
+
+def _keyboard(rows, row_width=2):
+    markup = types.InlineKeyboardMarkup(row_width=row_width)
+    for row in rows:
+        markup.row(*(_button(text, url, icon, style) for text, url, icon, style in row))
+    return markup
 
 
 def keyboard():
-    markup = types.InlineKeyboardMarkup(row_width=4)
-    for row in BUTTON_ROWS:
-        markup.row(*(types.InlineKeyboardButton(text, url=url) for text, url in row))
-    return markup
+    return _keyboard(BUTTON_ROWS, row_width=3)
 
 
 def news_keyboard():
     markup = types.InlineKeyboardMarkup(row_width=3)
-    markup.row(*(types.InlineKeyboardButton(text, url=url) for text, url in NEWS_BUTTONS))
+    markup.row(*(_button(text, url, icon, style) for text, url, icon, style in NEWS_BUTTONS))
     return markup
+
+
+def venue_keyboard():
+    return _keyboard(VENUE_BUTTON_ROWS)
+
+
+def delivery_keyboard():
+    return _keyboard(DELIVERY_BUTTON_ROWS)
 
 
 def enqueue_recent_news():
