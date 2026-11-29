@@ -92,41 +92,6 @@ try {
         throw "Endpoint not ready: $url"
     }
 
-    function Get-BotEnvValue($path, $key, $default) {
-        if ($envValue = [Environment]::GetEnvironmentVariable($key)) {
-            return $envValue.Trim()
-        }
-        if (Test-Path -LiteralPath $path) {
-            foreach ($line in Get-Content -LiteralPath $path) {
-                if ($line -match ('^\s*' + [regex]::Escape($key) + '\s*=\s*(.*?)\s*$')) {
-                    return $Matches[1].Trim().Trim('"').Trim("'")
-                }
-            }
-        }
-        return $default
-    }
-
-    function Test-OllamaModel($model) {
-        try {
-            $response = Invoke-RestMethod -Uri 'http://127.0.0.1:11434/api/tags' `
-                -TimeoutSec 5
-            return @($response.models | Where-Object { $_.name -eq $model }).Count -gt 0
-        } catch {
-            return $false
-        }
-    }
-
-    function Wait-OllamaModel($model) {
-        for ($i = 0; $i -lt 30; $i++) {
-            if (Test-OllamaModel $model) {
-                Write-Host "Local AI model ready: $model"
-                return $true
-            }
-            Start-Sleep -Seconds 2
-        }
-        return $false
-    }
-
     function Assert-ProcessRunning($executable, $pattern, $name) {
         $running = @(Get-CimInstance Win32_Process | Where-Object {
             $_.ExecutablePath -eq $executable -and $_.CommandLine -match $pattern
@@ -143,22 +108,6 @@ try {
 
     $botDirectory = Join-Path $root 'bot'
     $appDirectory = Join-Path $root 'miniapp'
-    $customerAiEnabled = Get-BotEnvValue (Join-Path $botDirectory '.env') 'CUSTOMER_AI_ENABLED' '0'
-    if ($customerAiEnabled -match '^(1|true|yes|on)$') {
-        $ollama = Join-Path $env:LOCALAPPDATA 'Programs\Ollama\ollama.exe'
-        $model = Get-BotEnvValue (Join-Path $botDirectory '.env') 'CUSTOMER_AI_MODEL' 'qwen3:4b'
-        if (Test-Path -LiteralPath $ollama) {
-            $env:OLLAMA_HOST = '127.0.0.1:11434'
-            $env:OLLAMA_NO_CLOUD = '1'
-            Start-ServiceProcess $ollama 'ollama\.exe"?\s+serve(?:\s|$)' `
-                'serve' $env:LOCALAPPDATA 'ollama'
-            if (-not (Wait-OllamaModel $model)) {
-                Write-Warning "Local AI model '$model' is unavailable; customer requests will use the existing human relay."
-            }
-        } else {
-            Write-Warning "Ollama is not installed at $ollama; customer requests will use the existing human relay."
-        }
-    }
     Start-ServiceProcess $py '\bapi_server\.py(?:["\s]|$)' 'api_server.py' $botDirectory 'api'
     Start-ServiceProcess $py '\bmain\.py(?:["\s]|$)' 'main.py' $botDirectory 'bot'
     $financeTokenInFile = Select-String -Path (Join-Path $botDirectory '.env') `

@@ -27,20 +27,6 @@ CORE_ROLES = {"api_server", "main_bot", "preview", "cloudflared_tunnel"}
 EXPECTED_ROLES = CORE_ROLES | {"channel_sync"}
 
 
-def customer_ai_enabled():
-    load_dotenv(BOT / ".env")
-    return os.getenv("CUSTOMER_AI_ENABLED", "").strip().casefold() in {
-        "1", "true", "yes", "on",
-    }
-
-
-def expected_roles():
-    roles = set(EXPECTED_ROLES)
-    if customer_ai_enabled():
-        roles.add("customer_ai")
-    return roles
-
-
 def watchdog_directory():
     local = os.environ.get("LOCALAPPDATA")
     if not local:
@@ -100,8 +86,6 @@ def process_inventory():
         "(($_.Name -eq 'node.exe') -and "
         "($previewPids -contains $_.ProcessId) -and "
         "($_.CommandLine -match '(?i)vite[\\\\/].*preview|vite\\.js\"?\\s+preview')) -or "
-        "(($_.Name -eq 'ollama.exe') -and "
-        "($_.CommandLine -match '(?i)\\bserve(?:\\s|$)')) -or "
         "(($_.Name -eq 'cloudflared.exe') -and "
         "($_.CommandLine -match '(?i)\\btunnel\\b.*\\brun\\b.*\\bhuisuo\\b'))) } | "
         "Select-Object ProcessId,Name,CommandLine | ConvertTo-Json -Compress"
@@ -125,8 +109,7 @@ def process_inventory():
 
 
 def classify_processes(rows):
-    roles = expected_roles()
-    found = {role: False for role in roles}
+    found = {role: False for role in EXPECTED_ROLES}
     for row in rows:
         name = row.get("Name", "").casefold()
         command = row.get("CommandLine", "")
@@ -137,8 +120,6 @@ def classify_processes(rows):
             found["main_bot"] = True
         if "channel_sync.py" in folded and " run" in folded:
             found["channel_sync"] = True
-        if "customer_ai" in found and name == "ollama.exe" and " serve" in folded:
-            found["customer_ai"] = True
         if name in {"node.exe", "python.exe", "pythonw.exe"} and "preview" in folded:
             found["preview"] = True
         if name == "cloudflared.exe" and all(
@@ -164,18 +145,6 @@ def probe_services():
         checks["api_http"] = response.ok and isinstance(payload.get("venues"), list)
     except (requests.RequestException, ValueError, AttributeError):
         checks["api_http"] = False
-    if customer_ai_enabled():
-        try:
-            response = requests.get("http://127.0.0.1:11434/api/tags", timeout=5)
-            payload = response.json()
-            models = payload.get("models", []) if isinstance(payload, dict) else []
-            model = os.getenv("CUSTOMER_AI_MODEL", "qwen3:4b")
-            checks["ollama_http"] = response.ok and isinstance(models, list) and any(
-                isinstance(item, dict) and item.get("name") == model
-                for item in models
-            )
-        except (requests.RequestException, ValueError, AttributeError):
-            checks["ollama_http"] = False
     try:
         checks["public_site"] = requests.get(
             "https://app.haotianzhushou.com/", timeout=12,
@@ -208,7 +177,6 @@ def collect_status(processes=None, probes=None):
         "preview_http": "本机前端检查失败",
         "public_site": "公网小程序不可访问",
         "public_api": "公网 API 检查失败",
-        "ollama_http": "本地 AI 服务或模型检查失败",
     }
     issues.update({
         key: labels[key]
@@ -236,10 +204,8 @@ def run_recovery_script(path, timeout):
 
 def recover_missing(roles, dry_run=False, logger=None):
     recovered_attempts = []
-    missing_core = CORE_ROLES.difference(role for role, running in roles.items() if running)
-    missing_customer_ai = roles.get("customer_ai") is False
-    if missing_core or missing_customer_ai:
-        recovered_attempts.append("主服务" if missing_core else "本地 AI 助手")
+    if CORE_ROLES.difference(role for role, running in roles.items() if running):
+        recovered_attempts.append("主服务")
         if not dry_run:
             code = run_recovery_script(START_LOCAL, 480)
             if code and logger:

@@ -58,44 +58,6 @@ class RelayFlowTests(unittest.TestCase):
         finally:
             conn.close()
 
-    def test_customer_text_is_registered_for_anonymous_learning(self):
-        bot = FakeBot()
-        message = types.SimpleNamespace(
-            from_user=make_user(self.CUSTOMER),
-            chat=types.SimpleNamespace(id=self.CUSTOMER),
-            message_id=9,
-            text="可以开发票吗",
-        )
-        with mock.patch.object(relay, "admin_ids", return_value={self.ADMIN}), \
-                mock.patch.object(relay, "remember_relay"), \
-                mock.patch.object(
-                    relay.customer_learning, "remember_question"
-                ) as remember:
-            self.assertTrue(relay.relay_to_admins(bot, message))
-        self.assertEqual(remember.call_count, 2)
-        first_call, second_call = remember.call_args_list
-        self.assertEqual(first_call.args[0:2], (self.ADMIN, 1001))
-        self.assertEqual(second_call.args[0:2], (self.ADMIN, 1002))
-        self.assertEqual(first_call.args[2], second_call.args[2])
-        self.assertEqual(first_call.args[3], "可以开发票吗")
-
-    def test_confirmed_admin_reply_is_added_to_learning_after_delivery(self):
-        bot = FakeBot()
-        reply = types.SimpleNamespace(
-            chat=types.SimpleNamespace(id=self.ADMIN),
-            message_id=71,
-            text="目前暂不支持开发票。",
-            reply_to_message=types.SimpleNamespace(message_id=60),
-        )
-        with mock.patch.object(
-            relay, "find_relay", return_value=(self.CUSTOMER, 9)
-        ), mock.patch.object(
-            relay.customer_learning, "learn_from_reply", return_value="learned"
-        ) as learn:
-            self.assertTrue(relay.relay_admin_reply(bot, reply))
-        learn.assert_called_once_with(self.ADMIN, 60, "目前暂不支持开发票。")
-        self.assertIn("已记住这类问法", bot.sent[-1][1])
-
     def test_customer_to_admin_and_back(self):
         relay.ensure_tables()
         bot = FakeBot()

@@ -75,7 +75,6 @@ from welcome import is_menu_message, send_help, send_menu_link, send_welcome, sh
 import news_subscription
 import post_navigation
 import menu_messages
-import customer_assistant
 from visit_stats import admin_ids, ensure_table, format_stats
 from relay import (
     RELAY_CONTENT_TYPES,
@@ -776,12 +775,6 @@ def handle_customer_message(message):
         return
     if is_rate_limited(message.from_user.id):
         return
-    if message.text and customer_assistant.is_enabled():
-        try:
-            if customer_assistant.handle_message(bot, message):
-                return
-        except customer_assistant.AssistantUnavailable as exc:
-            logger.warning("本地客服助手不可用，继续转人工处理：%s", exc)
     if relay_to_admins(bot, message):
         if should_ack(message.from_user.id):
             bot.send_message(

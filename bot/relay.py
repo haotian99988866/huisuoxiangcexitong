@@ -1,9 +1,7 @@
 import logging
 import time
-import uuid
 from collections import defaultdict, deque
 
-import customer_learning
 from db import get_conn
 from visit_stats import admin_ids
 
@@ -60,7 +58,6 @@ def ensure_tables():
         conn.commit()
     finally:
         conn.close()
-    customer_learning.ensure_tables()
 
 
 def _display_name(user):
@@ -232,25 +229,12 @@ def customer_header(user):
 def relay_to_admins(bot, message):
     """把客人消息转给管理员,并记录对应关系便于回复。返回是否送达至少一人。"""
     delivered = False
-    correlation_id = uuid.uuid4().hex
-    question = getattr(message, "text", None)
     for admin in admin_ids():
         try:
             header = bot.send_message(admin, customer_header(message.from_user))
             copied = bot.copy_message(admin, message.chat.id, message.message_id)
             remember_relay(admin, header.message_id, message.from_user.id)
             remember_relay(admin, copied.message_id, message.from_user.id, message.message_id)
-            if question:
-                for relayed_message in (header, copied):
-                    try:
-                        customer_learning.remember_question(
-                            admin,
-                            relayed_message.message_id,
-                            correlation_id,
-                            question,
-                        )
-                    except customer_learning.LearningStoreError:
-                        logger.exception("保存本地学习待答问题失败: %s", admin)
             delivered = True
         except Exception:
             logger.exception("转发留言给管理员失败: %s", admin)
@@ -281,24 +265,7 @@ def relay_admin_reply(bot, message):
         if origin_id:
             options = {"reply_to_message_id": origin_id, "allow_sending_without_reply": True}
         bot.copy_message(customer_id, message.chat.id, message.message_id, **options)
-        learning_note = ""
-        if text and not text.startswith("/"):
-            try:
-                status = customer_learning.learn_from_reply(
-                    message.chat.id,
-                    reply_to.message_id,
-                    text,
-                )
-                if status == "learned":
-                    learning_note = "，并已记住这类问法"
-            except customer_learning.LearningStoreError:
-                logger.exception("保存本地学习问答失败: %s", message.chat.id)
-                learning_note = "，但本机学习记录失败"
-        bot.send_message(
-            message.chat.id,
-            "✅ 已发送给客人" + learning_note,
-            reply_to_message_id=message.message_id,
-        )
+        bot.send_message(message.chat.id, "✅ 已发送给客人", reply_to_message_id=message.message_id)
     except Exception as error:
         logger.warning("回复客人失败: %s", error)
         bot.send_message(
