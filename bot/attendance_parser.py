@@ -396,18 +396,29 @@ def save_daily_attendance(venue_id: int, text: str):
                         for index, group in enumerate(data["attendance_groups"])
                     ],
                 )
-        for category, technician_codes in data["service_codes"].items():
+        if venue_id == 1:
             cur.execute(
                 """
                 DELETE st
                 FROM service_item_technicians st
                 JOIN service_items si ON si.id = st.service_item_id
-                WHERE si.venue_id = %s
-                      AND si.category = %s
-                      AND st.duty_date = %s
+                WHERE si.venue_id = %s AND st.duty_date = %s
                 """,
-                (venue_id, category, data["duty_date"]),
+                (venue_id, data["duty_date"]),
             )
+        for category, technician_codes in data["service_codes"].items():
+            if venue_id != 1:
+                cur.execute(
+                    """
+                    DELETE st
+                    FROM service_item_technicians st
+                    JOIN service_items si ON si.id = st.service_item_id
+                    WHERE si.venue_id = %s
+                          AND si.category = %s
+                          AND st.duty_date = %s
+                    """,
+                    (venue_id, category, data["duty_date"]),
+                )
             if not technician_codes:
                 continue
 

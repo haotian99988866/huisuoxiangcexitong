@@ -3,12 +3,16 @@ from __future__ import annotations
 
 import html
 import logging
+import re
 import threading
+from datetime import datetime, time, timedelta
 from types import SimpleNamespace
 
+import pymysql
 import telebot
 
 from db import get_conn
+from duty_shift import canonical_shift_name, current_shift_window
 from footer import footer_keyboard
 from mingxi_channel_album import (
     MINGXI_CHANNEL_ID,
@@ -302,6 +306,271 @@ def group_roster_codes(codes):
         if name not in _GROUP_ORDER and items:
             groups.append({"group_name": name, "technician_codes": items})
     return groups
+
+
+def _photo_roster_group_name(code, caption="", ocr_text=""):
+    text = f"{caption}\n{ocr_text}"
+    if re.search(rf"俄罗斯\s*[:：]?\s*{re.escape(code)}(?!\d)", text):
+        return "俄罗斯"
+    return classify_roster_group(code)
+
+
+def _append_photo_roster_group(cur, duty_date, code, group_name):
+    cur.execute(
+        """
+        SELECT group_name, technician_codes, sort_order
+        FROM attendance_groups
+        WHERE venue_id = %s AND duty_date = %s AND group_type = 'roster'
+        ORDER BY sort_order, id
+        FOR UPDATE
+        """,
+        (PLATE_VENUE_ID, duty_date),
+    )
+    groups = cur.fetchall() or []
+    for group in groups:
+        codes = [
+            item.strip()
+            for item in (group["technician_codes"] or "").split(",")
+            if item.strip()
+        ]
+        if code in codes:
+            return
+
+    matching_group = next(
+        (group for group in groups if group["group_name"] == group_name),
+        None,
+    )
+    if matching_group:
+        codes = [
+            item.strip()
+            for item in (matching_group["technician_codes"] or "").split(",")
+            if item.strip()
+        ]
+        codes.append(code)
+        cur.execute(
+            """
+            UPDATE attendance_groups
+            SET technician_codes = %s
+            WHERE venue_id = %s AND duty_date = %s
+                  AND group_type = 'roster' AND group_name = %s
+            """,
+            (",".join(codes), PLATE_VENUE_ID, duty_date, group_name),
+        )
+        return
+
+    sort_order = max(
+        (int(group.get("sort_order") or 0) for group in groups),
+        default=-1,
+    ) + 1
+    cur.execute(
+        """
+        INSERT INTO attendance_groups
+            (venue_id, duty_date, group_type, group_name,
+             technician_codes, sort_order)
+        VALUES (%s, %s, 'roster', %s, %s, %s)
+        """,
+        (PLATE_VENUE_ID, duty_date, group_name, code, sort_order),
+    )
+
+
+def _merge_photo_attendance_code(
+    cur, code, duty_date, duty_shift, published_at, group_name
+):
+    cur.execute(
+        """
+        SELECT id, technician_codes
+        FROM attendance_daily
+        WHERE venue_id = %s AND duty_date = %s AND duty_shift = %s
+        ORDER BY created_at DESC, id DESC
+        LIMIT 1 FOR UPDATE
+        """,
+        (PLATE_VENUE_ID, duty_date, duty_shift),
+    )
+    attendance = cur.fetchone()
+    if attendance:
+        codes = [
+            item.strip()
+            for item in (attendance["technician_codes"] or "").split(",")
+            if item.strip()
+        ]
+        if code not in codes:
+            codes.append(code)
+        cur.execute(
+            """
+            UPDATE attendance_daily
+            SET technician_codes = %s,
+                created_at = GREATEST(created_at, %s)
+            WHERE id = %s
+            """,
+            (",".join(codes), published_at, attendance["id"]),
+        )
+    else:
+        cur.execute(
+            """
+            DELETE FROM attendance_groups
+            WHERE venue_id = %s AND duty_date = %s
+            """,
+            (PLATE_VENUE_ID, duty_date),
+        )
+        cur.execute(
+            """
+            INSERT INTO attendance_daily
+                (venue_id, duty_date, duty_shift, technician_codes, created_at)
+            VALUES (%s, %s, %s, %s, %s)
+            ON DUPLICATE KEY UPDATE
+                technician_codes = IF(
+                    FIND_IN_SET(%s, technician_codes) > 0,
+                    technician_codes,
+                    CONCAT_WS(',', NULLIF(technician_codes, ''), %s)
+                ),
+                created_at = GREATEST(created_at, VALUES(created_at))
+            """,
+            (
+                PLATE_VENUE_ID,
+                duty_date,
+                duty_shift,
+                code,
+                published_at,
+                code,
+                code,
+            ),
+        )
+    _append_photo_roster_group(cur, duty_date, code, group_name)
+
+
+def record_mingxi_photo_attendance_code(
+    code, published_at, *, caption="", ocr_text=""
+):
+    """把名玺当班已明确识别的照片工号合并进出勤及牌组。"""
+    code = str(code or "").strip()
+    if not re.fullmatch(r"\d{2,4}", code):
+        raise ValueError("Mingxi attendance photo code must be a 2-4 digit code")
+
+    shift_start, _shift_end, duty_shift = current_shift_window(published_at)
+    duty_date = shift_start.date()
+    group_name = _photo_roster_group_name(code, caption, ocr_text)
+    conn = get_conn()
+    cur = None
+    try:
+        cur = conn.cursor()
+        _merge_photo_attendance_code(
+            cur, code, duty_date, duty_shift, published_at, group_name
+        )
+        conn.commit()
+        return {
+            "duty_date": duty_date,
+            "duty_shift": duty_shift,
+            "codes": [code],
+        }
+    except pymysql.MySQLError:
+        conn.rollback()
+        raise
+    finally:
+        if cur is not None:
+            cur.close()
+        conn.close()
+
+
+def merge_matched_mingxi_photo_codes(attendance, published_at):
+    """出勤初稿覆盖保存后，再并回本班已匹配照片工号及牌组。"""
+    if not attendance or not attendance.get("duty_date"):
+        return attendance
+
+    duty_date = attendance["duty_date"]
+    duty_shift = canonical_shift_name(
+        attendance.get("duty_shift"),
+        published_at,
+    )
+    shift_start = datetime.combine(
+        duty_date,
+        time(18, 0) if duty_shift == "晚班" else time(6, 0),
+    )
+    shift_end = shift_start + timedelta(hours=12)
+    conn = get_conn()
+    cur = None
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            """
+            SELECT technician_code, ocr_text, created_at
+            FROM technician_photos
+            WHERE venue_id = %s AND status = 'matched'
+                  AND technician_code IS NOT NULL
+                  AND duty_date = %s
+                  AND created_at >= %s AND created_at < %s
+            ORDER BY id
+            """,
+            (PLATE_VENUE_ID, duty_date, shift_start, shift_end),
+        )
+        photos = cur.fetchall() or []
+        if not photos:
+            return attendance
+
+        for photo in photos:
+            code = str(photo["technician_code"] or "").strip()
+            if not re.fullmatch(r"\d{2,4}", code):
+                continue
+            _merge_photo_attendance_code(
+                cur,
+                code,
+                duty_date,
+                duty_shift,
+                photo["created_at"] or published_at,
+                _photo_roster_group_name(code, ocr_text=photo["ocr_text"] or ""),
+            )
+
+        cur.execute(
+            """
+            SELECT technician_codes
+            FROM attendance_daily
+            WHERE venue_id = %s AND duty_date = %s AND duty_shift = %s
+            ORDER BY created_at DESC, id DESC
+            LIMIT 1
+            """,
+            (PLATE_VENUE_ID, duty_date, duty_shift),
+        )
+        attendance_row = cur.fetchone()
+        codes = [
+            item.strip()
+            for item in (attendance_row["technician_codes"] or "").split(",")
+            if item.strip()
+        ] if attendance_row else list(attendance.get("codes") or [])
+
+        cur.execute(
+            """
+            SELECT group_type, group_name, technician_codes
+            FROM attendance_groups
+            WHERE venue_id = %s AND duty_date = %s
+            ORDER BY sort_order, id
+            """,
+            (PLATE_VENUE_ID, duty_date),
+        )
+        groups = [
+            {
+                "group_type": group["group_type"],
+                "group_name": group["group_name"],
+                "technician_codes": [
+                    item.strip()
+                    for item in (group["technician_codes"] or "").split(",")
+                    if item.strip()
+                ],
+            }
+            for group in cur.fetchall()
+        ]
+        conn.commit()
+        return {
+            **attendance,
+            "duty_shift": attendance.get("duty_shift") or duty_shift,
+            "codes": codes,
+            "attendance_groups": groups,
+        }
+    except pymysql.MySQLError:
+        conn.rollback()
+        raise
+    finally:
+        if cur is not None:
+            cur.close()
+        conn.close()
 
 
 def channel_numeric_id(channel_id) -> str:

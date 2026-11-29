@@ -25,12 +25,17 @@ from attendance_ops import (
     pending_photos_in_shift,
     record_event as record_attendance_event,
 )
-from mingxi_channel_album import extract_code_from_caption
+from mingxi_channel_album import (
+    extract_code_from_caption,
+    extract_explicit_code_from_caption,
+)
 from mingxi_complete_attendance import (
     is_complete_attendance_text,
     is_full_roster_request,
+    merge_matched_mingxi_photo_codes,
     post_complete_attendance_reply,
     post_full_roster,
+    record_mingxi_photo_attendance_code,
     remember_album_photo,
     schedule_hub_refresh_after_album,
 )
@@ -43,6 +48,8 @@ from massage_channel import (
     ensure_tables as ensure_massage_channel_tables,
     is_complete_message as is_massage_complete_message,
     publish_attendance as publish_massage_attendance,
+    record_photo_attendance_code,
+    schedule_photo_attendance_refresh,
     seed_current_posts as seed_massage_channel_posts,
     sync_staff_post as sync_massage_staff_post,
 )
@@ -936,6 +943,30 @@ def handle_photo_message(message):
         )
         return
 
+    if venue_config["venue_id"] == 1:
+        from massage_shift_cleanup import record_photo
+
+        try:
+            record_photo(message)
+        except pymysql.MySQLError:
+            logger.exception(
+                "Failed to track massage attendance photo %s",
+                message.message_id,
+            )
+            raise
+
+    if venue_config["venue_id"] == PLATE_CODE_VENUE_ID:
+        from mingxi_shift_cleanup import record_photo
+
+        try:
+            record_photo(message)
+        except pymysql.MySQLError:
+            logger.exception(
+                "Failed to track Mingxi attendance photo %s",
+                message.message_id,
+            )
+            raise
+
     cached_photo = getattr(message, "_attendance_photo_data", None)
     if cached_photo is not None:
         image_bytes, detections = cached_photo
@@ -957,11 +988,21 @@ def handle_photo_message(message):
             raise
     downloaded = time.monotonic()
 
-    labeled_code = (
-        extract_code_from_caption(caption)
-        if venue_config["venue_id"] == 1
-        else None
-    )
+    if venue_config["venue_id"] == 1:
+        labeled_code = extract_code_from_caption(caption)
+        labeled_code_is_explicit = bool(
+            re.search(
+                r"(?:工号|编号|艺人|公主|佳丽|贵妃|名玺牌|日本|韩国)",
+                caption,
+            )
+        )
+    elif venue_config["venue_id"] == PLATE_CODE_VENUE_ID:
+        labeled_code = extract_explicit_code_from_caption(caption)
+        labeled_code_is_explicit = labeled_code is not None
+    else:
+        labeled_code = None
+        labeled_code_is_explicit = False
+    published_at = datetime.fromtimestamp(message.date)
     try:
         result = save_technician_photo(
             venue_config["venue_id"],
@@ -969,11 +1010,28 @@ def handle_photo_message(message):
             message.message_id,
             file_id,
             image_bytes,
-            datetime.fromtimestamp(message.date).date(),
-            published_at=datetime.fromtimestamp(message.date),
+            published_at.date(),
+            published_at=published_at,
             detections=detections,
+            labeled_code=(
+                labeled_code if labeled_code_is_explicit else None
+            ),
         )
-    except (pymysql.MySQLError, ValueError):
+        if (
+            venue_config["venue_id"] == PLATE_CODE_VENUE_ID
+            and result.get("status") == "matched"
+            and result.get("technician_code")
+        ):
+            record_mingxi_photo_attendance_code(
+                result["technician_code"],
+                published_at,
+                caption=caption,
+                ocr_text=result.get("ocr_text") or "",
+            )
+            from mingxi_shift_cleanup import start_current_shift
+
+            start_current_shift(published_at, bot=bot)
+    except (pymysql.MySQLError, RuntimeError, ValueError):
         logger.exception("Failed to process technician photo %s", message.message_id)
         raise
     saved = time.monotonic()
@@ -1008,7 +1066,22 @@ def handle_photo_message(message):
                 archive_code,
                 message.message_id,
             )
+            if (
+                result.get("status") == "matched"
+                and result.get("technician_code") == archive_code
+            ):
+                record_photo_attendance_code(archive_code, published_at)
+                schedule_photo_attendance_refresh(bot, published_at)
+                from massage_shift_cleanup import start_current_shift
 
+                try:
+                    start_current_shift(published_at, bot=bot)
+                except (pymysql.MySQLError, RuntimeError):
+                    logger.exception(
+                        "Failed to clean previous massage shift after photo %s",
+                        message.message_id,
+                    )
+                    raise
 
     if result.get("skipped"):
         logger.info(
@@ -1113,6 +1186,38 @@ def handle_attendance_text(message):
             attendance["duty_date"],
             attendance["codes"],
         )
+        if venue_config["venue_id"] == PLATE_CODE_VENUE_ID:
+            attendance = merge_matched_mingxi_photo_codes(
+                attendance,
+                datetime.fromtimestamp(message.date),
+            )
+            from mingxi_shift_cleanup import start_current_shift
+
+            try:
+                start_current_shift(
+                    datetime.fromtimestamp(message.date),
+                    bot=bot,
+                )
+            except (pymysql.MySQLError, RuntimeError):
+                logger.exception(
+                    "Failed to clean previous Mingxi shift after attendance %s",
+                    message.message_id,
+                )
+                raise
+        elif venue_config["venue_id"] == 1:
+            from massage_shift_cleanup import start_current_shift
+
+            try:
+                start_current_shift(
+                    datetime.fromtimestamp(message.date),
+                    bot=bot,
+                )
+            except (pymysql.MySQLError, RuntimeError):
+                logger.exception(
+                    "Failed to clean previous massage shift after attendance %s",
+                    message.message_id,
+                )
+                raise
         pending_left = pending_photos_in_shift(venue_config["venue_id"]) or 0
         if matched_count:
             logger.info(
@@ -1445,6 +1550,8 @@ if __name__ == "__main__":
     ensure_massage_channel_tables()
     seed_massage_channel_posts()
     start_staff_worker()
+    from mingxi_shift_cleanup import start_worker as start_mingxi_shift_cleanup_worker
+    start_mingxi_shift_cleanup_worker(bot)
     from venue_archive_channel import start_workers as start_staff_archive_channel_workers
     start_staff_archive_channel_workers(bot)
     if os.getenv("VENUE_PRICE_SAVE_ENABLED") == "1":

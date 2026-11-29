@@ -12,6 +12,7 @@ import telebot
 from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 from db import get_conn
+from duty_shift import current_shift_window
 from price_catalog import format_price
 
 logger = logging.getLogger(__name__)
@@ -23,6 +24,8 @@ SYNC_DELAY = 75
 EDIT_INTERVAL = 3.5
 _timers = {}
 _timers_lock = threading.Lock()
+_attendance_timers = {}
+_attendance_timers_lock = threading.Lock()
 _edit_lock = threading.Lock()
 _attendance_lock = threading.Lock()
 _last_edit_at = 0.0
@@ -156,6 +159,96 @@ def _set_state_message_id(key, msg_id):
                 (CHANNEL_ID, key, int(msg_id)),
             )
         conn.commit()
+    finally:
+        conn.close()
+
+
+def record_photo_attendance_code(code, published_at):
+    code = str(code or "").strip()
+    if not re.fullmatch(r"\d{2,3}", code):
+        raise ValueError(
+            "Massage attendance photo code must be a 2-3 digit staff code"
+        )
+
+    shift_start, shift_end, shift = current_shift_window(published_at)
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id,duty_date,duty_shift,technician_codes
+                FROM attendance_daily
+                WHERE venue_id=%s AND created_at >= %s AND created_at < %s
+                ORDER BY created_at DESC,id DESC
+                LIMIT 1 FOR UPDATE
+                """,
+                (VENUE_ID, shift_start, shift_end),
+            )
+            attendance = cur.fetchone()
+            if attendance:
+                codes = [
+                    item.strip()
+                    for item in (attendance["technician_codes"] or "").split(",")
+                    if item.strip()
+                ]
+                if code not in codes:
+                    codes.append(code)
+                    cur.execute(
+                        """
+                        UPDATE attendance_daily
+                        SET technician_codes=%s,
+                            created_at=GREATEST(created_at,%s)
+                        WHERE id=%s
+                        """,
+                        (
+                            ",".join(codes),
+                            published_at,
+                            attendance["id"],
+                        ),
+                    )
+                duty_date = attendance["duty_date"]
+                duty_shift = attendance["duty_shift"]
+            else:
+                duty_date = shift_start.date()
+                duty_shift = shift
+                cur.execute(
+                    """
+                    DELETE st
+                    FROM service_item_technicians st
+                    JOIN service_items si ON si.id=st.service_item_id
+                    WHERE si.venue_id=%s AND st.duty_date=%s
+                    """,
+                    (VENUE_ID, duty_date),
+                )
+                cur.execute(
+                    """
+                    INSERT INTO attendance_daily
+                        (venue_id,duty_date,duty_shift,technician_codes,created_at)
+                    VALUES (%s,%s,%s,%s,%s)
+                    ON DUPLICATE KEY UPDATE
+                        technician_codes=IF(
+                            FIND_IN_SET(%s,technician_codes)>0,
+                            technician_codes,
+                            CONCAT_WS(',',NULLIF(technician_codes,''),%s)
+                        ),
+                        created_at=GREATEST(created_at,VALUES(created_at))
+                    """,
+                    (
+                        VENUE_ID,
+                        duty_date,
+                        duty_shift,
+                        code,
+                        published_at,
+                        code,
+                        code,
+                    ),
+                )
+        conn.commit()
+        return {
+            "duty_date": duty_date,
+            "duty_shift": duty_shift,
+            "codes": codes if attendance else [code],
+        }
     finally:
         conn.close()
 
@@ -426,6 +519,57 @@ def _attendance_code_links(codes, post_message_ids):
     )
 
 
+def _matched_photo_codes(cur, shift_start, shift_end):
+    cur.execute(
+        """
+        SELECT DISTINCT technician_code
+        FROM technician_photos
+        WHERE venue_id=%s AND status='matched'
+              AND technician_code IS NOT NULL
+              AND created_at >= %s AND created_at < %s
+        """,
+        (VENUE_ID, shift_start, shift_end),
+    )
+    return {
+        str(row["technician_code"]).strip()
+        for row in cur.fetchall()
+        if row.get("technician_code")
+    }
+
+
+def _load_attendance_for_shift(shift_start, shift_end, shift):
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT duty_date,duty_shift,technician_codes
+                FROM attendance_daily
+                WHERE venue_id=%s AND created_at >= %s AND created_at < %s
+                ORDER BY created_at DESC,id DESC
+                LIMIT 1
+                """,
+                (VENUE_ID, shift_start, shift_end),
+            )
+            row = cur.fetchone()
+            codes = {
+                item.strip()
+                for item in (row["technician_codes"] or "").split(",")
+                if item.strip()
+            } if row else set()
+            duty_date = row["duty_date"] if row else shift_start.date()
+            codes.update(_matched_photo_codes(cur, shift_start, shift_end))
+            if not codes:
+                return None
+            return {
+                "duty_date": duty_date,
+                "duty_shift": row["duty_shift"] if row else shift,
+                "codes": sorted(codes),
+            }
+    finally:
+        conn.close()
+
+
 def refresh_directory(bot):
     msg_id = _state_message_id("directory")
     text = directory_text()
@@ -488,6 +632,12 @@ def publish_attendance(bot, attendance, source_message):
                 (duty_date,),
             )
             services = cur.fetchall()
+            photo_codes = set()
+            if source_message and getattr(source_message, "date", None):
+                shift_start, shift_end, _ = current_shift_window(
+                    datetime.fromtimestamp(source_message.date)
+                )
+                photo_codes = _matched_photo_codes(cur, shift_start, shift_end)
     finally:
         conn.close()
     shift = attendance["duty_shift"]
@@ -502,13 +652,22 @@ def publish_attendance(bot, attendance, source_message):
         categories.setdefault(
             (service["category"], service["category_name"]), []
         ).append(service)
-    attendance_codes = sorted({
-        code
-        for items in categories.values()
-        for item in items
-        for code in (item["codes"] or "").split(",")
-        if code
-    })
+    attendance_codes = {
+        str(code).strip()
+        for code in attendance.get("codes") or []
+        if str(code).strip()
+    }
+    attendance_codes.update(photo_codes)
+    categorized_codes = set()
+    for items in categories.values():
+        for item in items:
+            categorized_codes.update(
+                code.strip()
+                for code in (item["codes"] or "").split(",")
+                if code.strip()
+            )
+    attendance_codes.update(categorized_codes)
+    attendance_codes = sorted(attendance_codes)
     post_message_ids = _post_message_ids(attendance_codes)
     for (_, category_name), items in categories.items():
         codes = sorted({
@@ -517,6 +676,7 @@ def publish_attendance(bot, attendance, source_message):
             for code in (item["codes"] or "").split(",")
             if code
         })
+        categorized_codes.update(codes)
         lines.append(f"<b>{html.escape(category_name)}</b>")
         for item in items:
             lines.append(
@@ -531,8 +691,15 @@ def publish_attendance(bot, attendance, source_message):
             ),
             "",
         ])
+    unassigned_codes = sorted(set(attendance_codes) - categorized_codes)
+    if unassigned_codes:
+        lines.extend([
+            "<b>待分项</b>",
+            "工号：" + _attendance_code_links(unassigned_codes, post_message_ids),
+            "",
+        ])
     lines += [
-        "仅表示本班正式发布名单，不代表实时在岗。",
+        "仅表示本班出勤草稿或已确认图片工号，不代表实时在岗。",
         "照片/视频技师资料已收录到频道技师档案目录。",
     ]
     text = "\n".join(lines).strip()
@@ -574,6 +741,40 @@ def publish_attendance(bot, attendance, source_message):
             )
     schedule_directory_refresh(bot)
     return sent_id
+
+
+def _fire_photo_attendance_refresh(
+    bot, key, token, shift_start, shift_end, shift
+):
+    with _attendance_timers_lock:
+        current = _attendance_timers.get(key)
+        if current is None or current[0] is not token:
+            return
+        del _attendance_timers[key]
+    try:
+        attendance = _load_attendance_for_shift(shift_start, shift_end, shift)
+        if attendance:
+            publish_attendance(bot, attendance, None)
+    except Exception:
+        logger.exception("按摩出勤图片触发的名单刷新失败 shift=%s", shift_start)
+
+
+def schedule_photo_attendance_refresh(bot, published_at):
+    shift_start, shift_end, shift = current_shift_window(published_at)
+    key = f"{CHANNEL_ID}:{shift_start.isoformat()}"
+    token = object()
+    timer = threading.Timer(
+        SYNC_DELAY,
+        _fire_photo_attendance_refresh,
+        args=(bot, key, token, shift_start, shift_end, shift),
+    )
+    timer.daemon = True
+    with _attendance_timers_lock:
+        previous = _attendance_timers.pop(key, None)
+        if previous:
+            previous[1].cancel()
+        _attendance_timers[key] = (token, timer)
+    timer.start()
 
 
 def seed_current_posts():

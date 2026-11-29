@@ -1382,7 +1382,7 @@ def webhook():
                             for group in cur.fetchall()
                         ]
 
-                # 名玺(2)当班出勤只看出勤初稿，不读当班频道照片
+                # 名玺(2)照片工号由机器人合并进出勤表，此处不直接读取频道照片
                 if venue["id"] != 2 and (attendance or venue["id"] in {4, 5, 6}):
                     if venue["id"] in {4, 5, 6}:
                         # 公开仅 matched；pending_review 不进列表
@@ -1515,6 +1515,14 @@ def webhook():
                         venue.setdefault("technician_photo_links", {}).setdefault(
                             photo["technician_code"], []
                         ).append(photo_link)
+                    if venue["id"] == 1:
+                        venue["technician_list"] = list(
+                            dict.fromkeys([
+                                *venue["technician_list"],
+                                *venue["technician_photos"],
+                            ])
+                        )
+                        venue["on_duty_count"] = len(venue["technician_list"])
                     if venue["id"] in {4, 5, 6}:
                         venue["technician_list"] = list(
                             venue["technician_photos"]

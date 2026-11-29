@@ -1,4 +1,5 @@
 import unittest
+from datetime import date, datetime
 from unittest.mock import MagicMock, patch
 
 from technician_photo_ocr import (
@@ -206,6 +207,64 @@ class ClassifyOcrDetectionsTests(unittest.TestCase):
         self.assertEqual(result["status"], "matched")
         self.assertEqual(result["technician_code"], "098")
 
+    def test_mingxi_massage_accepts_one_explicitly_labeled_code_without_roster(self):
+        result = classify_ocr_detections(
+            [
+                ([[]], "工号：029", 0.93),
+                ([[]], "年龄：24", 0.99),
+                ([[]], "身高：165", 0.98),
+            ],
+            [],
+            venue_id=1,
+        )
+
+        self.assertEqual(result["candidate_codes"], ["029"])
+        self.assertEqual(result["status"], "matched")
+        self.assertEqual(result["technician_code"], "029")
+
+    def test_mingxi_massage_does_not_add_unlabeled_photo_number_without_roster(self):
+        result = classify_ocr_detections(
+            [([[]], "029", 0.95)],
+            [],
+            venue_id=1,
+        )
+
+        self.assertEqual(result["status"], "pending_review")
+        self.assertIsNone(result["technician_code"])
+
+    def test_caption_labeled_code_is_saved_as_attendance_for_its_shift(self):
+        attendance_conn = MagicMock()
+        attendance_conn.cursor.return_value.fetchone.return_value = None
+        save_conn = MagicMock()
+        save_conn.cursor.return_value.lastrowid = 42
+        shift_start = datetime(2026, 11, 29, 18)
+        shift_end = datetime(2026, 11, 30, 6)
+        with patch("technician_photo_ocr.get_conn", side_effect=[
+            attendance_conn, save_conn,
+        ]), patch(
+            "technician_photo_ocr.current_shift_window",
+            return_value=(shift_start, shift_end, "晚班"),
+        ), patch(
+            "technician_photo_ocr.compute_hash", return_value="hash",
+        ):
+            result = save_technician_photo(
+                1,
+                "channel",
+                123,
+                "file",
+                b"image",
+                date(2026, 11, 30),
+                published_at=datetime(2026, 11, 30, 1),
+                detections=[],
+                labeled_code="029",
+            )
+
+        saved = save_conn.cursor.return_value.execute.call_args.args[1]
+        self.assertEqual(saved[1], date(2026, 11, 29))
+        self.assertEqual(saved[2], "029")
+        self.assertEqual(result["status"], "matched")
+        self.assertEqual(result["technician_code"], "029")
+
     def test_dalang_four_digit_label_matches_without_a_roster(self):
         result = classify_ocr_detections(
             [([[]], "工号：2222", 0.95)], [], venue_id=4,
@@ -279,6 +338,72 @@ class ClassifyOcrDetectionsTests(unittest.TestCase):
         self.assertEqual(result["status"], "matched")
         self.assertEqual(result["technician_code"], "969")
 
+    def test_matches_explicit_plate_code_without_an_attendance_draft(self):
+        result = classify_ocr_detections(
+            [([[]], "工号：288", 0.95)],
+            [],
+            venue_id=2,
+        )
+
+        self.assertEqual(result["status"], "matched")
+        self.assertEqual(result["technician_code"], "288")
+
+    def test_unmatched_plate_code_caption_can_confirm_a_photo_code(self):
+        attendance_conn = MagicMock()
+        attendance_conn.cursor.return_value.fetchone.return_value = None
+        save_conn = MagicMock()
+        save_conn.cursor.return_value.lastrowid = 42
+
+        with patch(
+            "technician_photo_ocr.get_conn",
+            side_effect=[attendance_conn, save_conn],
+        ), patch("technician_photo_ocr.compute_hash", return_value="hash"):
+            result = save_technician_photo(
+                2,
+                "channel",
+                123,
+                "file",
+                b"image",
+                date(2026, 11, 30),
+                published_at=datetime(2026, 11, 30, 20),
+                detections=[(None, "年龄：24", 0.95)],
+                labeled_code="969",
+            )
+
+        self.assertEqual(result["technician_code"], "969")
+        self.assertEqual(result["status"], "matched")
+        saved_photo = save_conn.cursor.return_value.execute.call_args.args[1]
+        self.assertEqual(saved_photo[1], date(2026, 11, 30))
+
+    def test_conflicting_plate_photo_caption_and_ocr_stays_for_review(self):
+        attendance_conn = MagicMock()
+        attendance_conn.cursor.return_value.fetchone.return_value = {
+            "duty_date": date(2026, 11, 30),
+            "technician_codes": "011",
+        }
+        save_conn = MagicMock()
+        save_conn.cursor.return_value.lastrowid = 43
+
+        with patch(
+            "technician_photo_ocr.get_conn",
+            side_effect=[attendance_conn, save_conn],
+        ), patch("technician_photo_ocr.compute_hash", return_value="hash"):
+            result = save_technician_photo(
+                2,
+                "channel",
+                124,
+                "file",
+                b"image",
+                date(2026, 11, 30),
+                published_at=datetime(2026, 11, 30, 20),
+                detections=[(None, "工号：011", 0.95)],
+                labeled_code="969",
+            )
+
+        self.assertEqual(result["status"], "pending_review")
+        self.assertIsNone(result["technician_code"])
+        self.assertEqual(result["candidate_codes"], ["011", "969"])
+
     def test_prefers_labeled_plate_code_over_profile_numbers(self):
         result = classify_ocr_detections(
             [
@@ -308,6 +433,16 @@ class ClassifyOcrDetectionsTests(unittest.TestCase):
         result = classify_ocr_detections(
             [([[]], "098", 0.69)],
             ["098"],
+        )
+
+        self.assertEqual(result["status"], "pending_review")
+        self.assertIsNone(result["technician_code"])
+
+    def test_explicit_plate_label_below_confidence_threshold_stays_pending(self):
+        result = classify_ocr_detections(
+            [([[]], "工号：288", 0.69)],
+            [],
+            venue_id=2,
         )
 
         self.assertEqual(result["status"], "pending_review")

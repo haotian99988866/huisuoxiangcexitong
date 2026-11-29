@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 import unittest
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -14,6 +14,117 @@ def telegram_error(code, description):
 
 
 class MassageChannelTests(unittest.TestCase):
+    @patch.object(massage_channel, "current_shift_window", return_value=(
+        datetime(2026, 11, 30, 6),
+        datetime(2026, 11, 30, 18),
+        "白班",
+    ))
+    @patch.object(massage_channel, "get_conn")
+    def test_photo_attendance_code_is_merged_into_current_shift(
+        self, get_conn, shift_window
+    ):
+        connection = get_conn.return_value
+        cursor = connection.cursor.return_value.__enter__.return_value
+        cursor.fetchone.return_value = {
+            "id": 15,
+            "duty_date": date(2026, 11, 30),
+            "duty_shift": "白班",
+            "technician_codes": "021",
+        }
+
+        attendance = massage_channel.record_photo_attendance_code(
+            "029", datetime(2026, 11, 30, 12)
+        )
+
+        self.assertEqual(attendance["codes"], ["021", "029"])
+        self.assertEqual(attendance["duty_date"], date(2026, 11, 30))
+        update = cursor.execute.call_args_list[1]
+        self.assertIn("UPDATE attendance_daily", update.args[0])
+        self.assertEqual(update.args[1], ("021,029", datetime(2026, 11, 30, 12), 15))
+        connection.commit.assert_called_once()
+
+    @patch.object(massage_channel, "current_shift_window", return_value=(
+        datetime(2026, 11, 30, 18),
+        datetime(2026, 12, 1, 6),
+        "晚班",
+    ))
+    @patch.object(massage_channel, "get_conn")
+    def test_photo_without_draft_creates_shift_attendance_row(
+        self, get_conn, shift_window
+    ):
+        connection = get_conn.return_value
+        cursor = connection.cursor.return_value.__enter__.return_value
+        cursor.fetchone.return_value = None
+
+        attendance = massage_channel.record_photo_attendance_code(
+            "029", datetime(2026, 11, 30, 20)
+        )
+
+        insert = cursor.execute.call_args
+        self.assertIn("INSERT INTO attendance_daily", insert.args[0])
+        self.assertEqual(
+            insert.args[1],
+            (1, date(2026, 11, 30), "晚班", "029",
+             datetime(2026, 11, 30, 20), "029", "029"),
+        )
+        self.assertEqual(attendance["codes"], ["029"])
+        self.assertEqual(attendance["duty_date"], date(2026, 11, 30))
+        service_cleanup = cursor.execute.call_args_list[1]
+        self.assertIn("DELETE st", service_cleanup.args[0])
+        self.assertEqual(service_cleanup.args[1], (1, date(2026, 11, 30)))
+        connection.commit.assert_called_once()
+
+    @patch.object(massage_channel, "get_conn")
+    def test_photo_only_shift_roster_can_be_loaded_without_a_draft(self, get_conn):
+        cursor = get_conn.return_value.cursor.return_value.__enter__.return_value
+        cursor.fetchone.return_value = None
+        cursor.fetchall.return_value = [{"technician_code": "029"}]
+        shift_start = datetime(2026, 11, 30, 18)
+        shift_end = datetime(2026, 12, 1, 6)
+
+        attendance = massage_channel._load_attendance_for_shift(
+            shift_start, shift_end, "晚班"
+        )
+
+        self.assertEqual(attendance, {
+            "duty_date": date(2026, 11, 30),
+            "duty_shift": "晚班",
+            "codes": ["029"],
+        })
+
+    @patch.object(massage_channel, "schedule_directory_refresh")
+    @patch.object(massage_channel, "_directory_markup", return_value=MagicMock())
+    @patch.object(massage_channel, "_edit_text")
+    @patch.object(massage_channel, "_state_message_id", return_value=5000)
+    @patch.object(massage_channel, "get_conn")
+    @patch.object(massage_channel, "_post_message_ids", return_value={"029": 4908})
+    def test_photo_only_attendance_code_is_published_as_linked_unassigned_code(
+        self, post_message_ids, get_conn, state, edit, markup, schedule
+    ):
+        cur = get_conn.return_value.cursor.return_value.__enter__.return_value
+        cur.fetchall.return_value = []
+        bot = MagicMock()
+
+        result = massage_channel.publish_attendance(
+            bot,
+            {
+                "duty_date": date(2026, 11, 30),
+                "duty_shift": "白班",
+                "codes": ["029"],
+            },
+            None,
+        )
+
+        self.assertEqual(result, 5000)
+        text = edit.call_args.args[2]
+        self.assertIn("<b>待分项</b>", text)
+        self.assertIn(
+            '<a href="https://t.me/c/2324026180/4908?single">029</a>',
+            text,
+        )
+        post_message_ids.assert_called_once_with(["029"])
+        schedule.assert_called_once_with(bot)
+
     def test_staff_caption_contains_current_services_and_prices(self):
         with patch.object(massage_channel, "_staff_services", return_value=[
             {

@@ -21,7 +21,8 @@ _engine_lock = threading.Lock()
 _code_pattern = re.compile(r"(?<!\d)(\d{2,3})(?!\d)")
 _plate_code_pattern = re.compile(r"(?<!\d)(\d{2,4})(?!\d)")
 _labeled_plate_code_pattern = re.compile(
-    r"(?:工号|编号)\s*[:：]?\s*(\d{2,4})(?!\d)"
+    r"(?:工号|编号|名玺牌|日本|韩国|日韩|俄罗斯|"
+    r"\d+\s*(?:号)?牌)\s*[:：]?\s*(\d{2,4})(?!\d)"
 )
 _labeled_photo_code_pattern = re.compile(r"^\s*(\d{1,2}[,.]\d{2,3}|\d{2,4})\s*$")
 _technician_code_label_pattern = re.compile(
@@ -217,8 +218,14 @@ def classify_ocr_detections(detections, roster_codes, venue_id=None):
     labeled_code = None
     text = "\n".join(recognized_text)
     # 凯迪/五象/帝豪海报常有「工号 / 至尊939」；优先标签，去掉身高体重噪声
-    if venue_id in {4, 5, 6}:
+    if venue_id in {1, 4, 5, 6}:
         labeled_code = extract_labeled_technician_code(text)
+        if (
+            venue_id == 1
+            and labeled_code
+            and not re.fullmatch(r"\d{2,3}", labeled_code)
+        ):
+            labeled_code = None
         if labeled_code:
             label_confidence = max(candidates.values(), default=0.0)
             if detections:
@@ -266,6 +273,21 @@ def classify_ocr_detections(detections, roster_codes, venue_id=None):
     technician_code = None
     status = "pending_review"
     if (
+        venue_id == 2
+        and len(labeled_candidates) == 1
+        and max(labeled_candidates.values()) >= MIN_OCR_CONFIDENCE
+    ):
+        technician_code = next(iter(labeled_candidates))
+        status = "matched"
+    elif (
+        venue_id == 1
+        and labeled_code
+        and len(normalized_candidates) == 1
+        and max(candidates.values(), default=0.0) >= MIN_OCR_CONFIDENCE
+    ):
+        technician_code = labeled_code
+        status = "matched"
+    elif (
         not ambiguous_dalang_label
         and len(normalized_candidates) == 1
         and len(roster_matches) == 1
@@ -333,10 +355,12 @@ def save_technician_photo(
     photo_date,
     published_at: datetime | None = None,
     detections=None,
+    labeled_code=None,
 ):
     published_at = published_at or datetime.now()
     conn = get_conn()
     cur = None
+    shift_start = None
     try:
         cur = conn.cursor()
         if venue_id in SHIFT_VENUE_IDS:
@@ -369,7 +393,11 @@ def save_technician_photo(
         conn.close()
 
     roster_codes = []
-    duty_date = photo_date
+    duty_date = (
+        shift_start.date()
+        if venue_id in {1, 2} and shift_start
+        else photo_date
+    )
     if attendance:
         duty_date = attendance["duty_date"]
         roster_codes = [
@@ -383,6 +411,47 @@ def save_technician_photo(
         if detections is not None
         else recognize_technician_code(image_bytes, roster_codes, venue_id)
     )
+    if (
+        venue_id == 1
+        and labeled_code
+        and re.fullmatch(r"\d{2,3}", str(labeled_code).strip())
+        and recognition["technician_code"] is None
+    ):
+        labeled_code = str(labeled_code).strip()
+        recognition = {
+            **recognition,
+            "candidate_codes": sorted(
+                set(recognition["candidate_codes"]) | {labeled_code}
+            ),
+            "technician_code": labeled_code,
+            "status": "matched",
+        }
+    if venue_id == 2 and labeled_code and re.fullmatch(
+        r"\d{2,4}", str(labeled_code).strip()
+    ):
+        labeled_code = str(labeled_code).strip()
+        recognized_code = recognition["technician_code"]
+        if recognized_code is None or _normalize_code(recognized_code) == _normalize_code(
+            labeled_code
+        ):
+            recognition = {
+                **recognition,
+                "candidate_codes": sorted(
+                    set(recognition["candidate_codes"]) | {labeled_code}
+                ),
+                "technician_code": labeled_code,
+                "status": "matched",
+            }
+        else:
+            recognition = {
+                **recognition,
+                "candidate_codes": sorted(
+                    set(recognition["candidate_codes"])
+                    | {labeled_code, recognized_code}
+                ),
+                "technician_code": None,
+                "status": "pending_review",
+            }
     image_hash = compute_hash(image_bytes)
 
     # 无候选工号的待核对图多为广告/风景，不入库，减轻人工核对负担

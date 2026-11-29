@@ -1,5 +1,5 @@
 import unittest
-from datetime import date
+from datetime import date, datetime
 from unittest.mock import MagicMock, patch
 
 import telebot
@@ -20,8 +20,13 @@ from mingxi_complete_attendance import (
     post_complete_attendance_reply,
     publish_complete_attendance,
     publish_full_roster,
+    merge_matched_mingxi_photo_codes,
+    record_mingxi_photo_attendance_code,
 )
-from mingxi_channel_album import extract_code_from_caption
+from mingxi_channel_album import (
+    extract_code_from_caption,
+    extract_explicit_code_from_caption,
+)
 from footer import skip_footer
 
 
@@ -126,11 +131,124 @@ class MingxiCompleteAttendanceTests(unittest.TestCase):
             "https://t.me/c/2323001411/10404?single",
         )
 
+    def test_photo_code_creates_attendance_and_roster_group_without_a_draft(self):
+        conn = MagicMock()
+        cur = conn.cursor.return_value
+        cur.fetchone.return_value = None
+        cur.fetchall.return_value = []
+        published_at = datetime(2026, 11, 30, 20)
+
+        with patch("mingxi_complete_attendance.get_conn", return_value=conn):
+            result = record_mingxi_photo_attendance_code(
+                "969",
+                published_at,
+                ocr_text="9牌969",
+            )
+
+        self.assertEqual(result["duty_date"], date(2026, 11, 30))
+        self.assertEqual(result["duty_shift"], "晚班")
+        daily_insert = next(
+            call
+            for call in cur.execute.call_args_list
+            if "INSERT INTO attendance_daily" in call.args[0]
+        )
+        self.assertEqual(daily_insert.args[1][3], "969")
+        group_insert = next(
+            call
+            for call in cur.execute.call_args_list
+            if "INSERT INTO attendance_groups" in call.args[0]
+        )
+        self.assertEqual(group_insert.args[1][2:4], ("9号牌", "969"))
+        conn.commit.assert_called_once()
+
+    def test_photo_code_after_midnight_uses_previous_shift_date(self):
+        conn = MagicMock()
+        cur = conn.cursor.return_value
+        cur.fetchone.return_value = None
+        cur.fetchall.return_value = []
+
+        with patch("mingxi_complete_attendance.get_conn", return_value=conn):
+            result = record_mingxi_photo_attendance_code(
+                "969",
+                datetime(2026, 12, 1, 1),
+                caption="工号：969",
+            )
+
+        self.assertEqual(result["duty_date"], date(2026, 11, 30))
+        self.assertEqual(result["duty_shift"], "晚班")
+
+    def test_photo_code_merges_with_draft_roster_and_groups(self):
+        conn = MagicMock()
+        cur = conn.cursor.return_value
+        cur.fetchone.side_effect = [
+            {"id": 5, "technician_codes": "901"},
+            {"technician_codes": "901,969"},
+        ]
+        cur.fetchall.side_effect = [
+            [
+                {
+                    "technician_code": "969",
+                    "ocr_text": "9牌969",
+                    "created_at": datetime(2026, 11, 30, 20, 1),
+                }
+            ],
+            [{"group_name": "9号牌", "technician_codes": "901", "sort_order": 0}],
+            [
+                {
+                    "group_type": "roster",
+                    "group_name": "9号牌",
+                    "technician_codes": "901,969",
+                }
+            ],
+        ]
+        attendance = {
+            "duty_date": date(2026, 11, 30),
+            "duty_shift": "晚班",
+            "codes": ["901"],
+            "attendance_groups": [
+                {
+                    "group_type": "roster",
+                    "group_name": "9号牌",
+                    "technician_codes": ["901"],
+                }
+            ],
+        }
+
+        with patch("mingxi_complete_attendance.get_conn", return_value=conn):
+            result = merge_matched_mingxi_photo_codes(
+                attendance,
+                datetime(2026, 11, 30, 20, 5),
+            )
+
+        self.assertEqual(result["codes"], ["901", "969"])
+        self.assertEqual(
+            result["attendance_groups"][0]["technician_codes"],
+            ["901", "969"],
+        )
+        text = build_complete_attendance_html(
+            "名玺水汇会所",
+            result,
+            "-1002323001411",
+            album_urls={"969": message_link("-1002323001411", 10405)},
+        )
+        self.assertIn(
+            'href="https://t.me/c/2323001411/10405?single">969</a>',
+            text,
+        )
+        conn.commit.assert_called_once()
+
     def test_extract_caption_codes(self):
         self.assertEqual(extract_code_from_caption("987"), "987")
         self.assertEqual(extract_code_from_caption("日本：06"), "06")
         self.assertEqual(extract_code_from_caption("工号：5555 淘宝"), "5555")
         self.assertEqual(extract_code_from_caption("名玺牌：3333 东航"), "3333")
+        self.assertEqual(
+            extract_explicit_code_from_caption("出勤日期2026年11月30日 9牌969"),
+            "969",
+        )
+        self.assertIsNone(
+            extract_explicit_code_from_caption("出勤日期2026年11月30日")
+        )
 
     def test_build_html_links_and_missing(self):
         attendance = {

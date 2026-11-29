@@ -62,6 +62,18 @@ def extract_code_from_caption(caption: str):
     return None
 
 
+def extract_explicit_code_from_caption(caption: str):
+    text = (caption or "").strip()
+    if not text:
+        return None
+    match = re.search(
+        r"(?:工号|编号|名玺牌|日本|韩国|日韩|俄罗斯|"
+        r"\d+\s*(?:号)?牌)\s*[:：]?\s*(\d{2,4})(?!\d)",
+        text,
+    )
+    return match.group(1) if match else None
+
+
 def upsert_album_message(code, msg_id, channel_id=MINGXI_CHANNEL_ID):
     code = str(code or "").strip()
     if not code or not msg_id:

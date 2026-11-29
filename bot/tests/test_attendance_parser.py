@@ -1,7 +1,12 @@
 import unittest
 from datetime import date
+from unittest.mock import patch
 
-from attendance_parser import parse_attendance_text, parse_plate_attendance_text
+from attendance_parser import (
+    parse_attendance_text,
+    parse_plate_attendance_text,
+    save_daily_attendance,
+)
 
 
 SAMPLE_ANNOUNCEMENT = """\
@@ -51,6 +56,24 @@ SAMPLE_ANNOUNCEMENT = """\
 
 
 class ParseAttendanceTextTests(unittest.TestCase):
+    @patch("attendance_parser.get_db_connection")
+    def test_saving_massage_attendance_replaces_same_date_service_mappings(
+        self, get_connection
+    ):
+        connection = get_connection.return_value
+        cursor = connection.cursor.return_value
+
+        ok, _ = save_daily_attendance(
+            1,
+            "按摩部2026年11月30日 (晚班出勤)\n小项\n029",
+        )
+
+        self.assertTrue(ok)
+        service_cleanup = cursor.execute.call_args_list[1]
+        self.assertIn("DELETE st", service_cleanup.args[0])
+        self.assertEqual(service_cleanup.args[1], (1, date(2026, 11, 30)))
+        connection.commit.assert_called_once()
+
     def test_hour_duration_is_not_a_technician_code(self):
         result = parse_attendance_text(
             SAMPLE_ANNOUNCEMENT + "\n24小时随时待命加班：113🇻🇳\n"

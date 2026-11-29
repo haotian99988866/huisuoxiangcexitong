@@ -63,6 +63,45 @@ class StaffArchiveTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "reached"):
                     main.handle_photo_message(message)
 
+    def test_confident_massage_photo_adds_code_and_schedules_attendance_refresh(self):
+        import main
+
+        message = SimpleNamespace(
+            chat=SimpleNamespace(id=-1002324026180),
+            message_id=501,
+            date=1795626000,
+            content_type="photo",
+            photo=[SimpleNamespace(file_id="file")],
+            caption="",
+        )
+        bot = MagicMock()
+        bot.get_file.return_value.file_path = "image"
+        bot.download_file.return_value = b"image"
+        with patch.object(main, "bot", bot), \
+                patch.object(main, "record_channel_activity"), \
+                patch.object(main, "save_delivery_media"), \
+                patch.object(main, "schedule_footer"), \
+                patch.object(main, "parse_caption", return_value=([], "")), \
+                patch.object(main, "save_technician_photo", return_value={
+                    "id": 42, "status": "matched", "technician_code": "029",
+                }), \
+                patch("staff_archive.archive_channel_media", return_value={
+                    "staff_id": 12,
+                }), \
+                patch.object(main, "sync_massage_staff_post") as sync_post, \
+                patch.object(main, "record_photo_attendance_code") as record_code, \
+                patch.object(main, "schedule_photo_attendance_refresh") as schedule, \
+                patch("massage_shift_cleanup.record_photo") as track_photo, \
+                patch("massage_shift_cleanup.start_current_shift") as start_shift:
+            main.handle_photo_message(message)
+
+        sync_post.assert_called_once_with(bot, 12, "029", 501)
+        published_at = datetime.fromtimestamp(message.date)
+        record_code.assert_called_once_with("029", published_at)
+        schedule.assert_called_once_with(bot, published_at)
+        track_photo.assert_called_once_with(message)
+        start_shift.assert_called_once_with(published_at, bot=bot)
+
     def test_full_staff_list_exceeds_old_page_size_and_retains_visibility_guards(self):
         for admin in (False, True):
             connection = MagicMock()
