@@ -241,7 +241,7 @@ def publish_complete_attendance(
     kwargs = {
         "parse_mode": "HTML",
         "disable_web_page_preview": True,
-        "reply_markup": reply_markup or footer_keyboard(),
+        "reply_markup": reply_markup or footer_keyboard(channel_id),
         "disable_notification": True,
     }
     if reply_to_message_id:
@@ -677,7 +677,7 @@ def _edit_hub_message(bot, channel_id, msg_id, text):
             int(msg_id),
             parse_mode="HTML",
             disable_web_page_preview=True,
-            reply_markup=footer_keyboard(),
+            reply_markup=footer_keyboard(channel_id),
         )
     except telebot.apihelper.ApiTelegramException as exc:
         if "message is not modified" not in str(exc).lower():
@@ -833,7 +833,7 @@ def build_complete_attendance_content(
         album_urls=album_urls,
         catalog=catalog,
     )
-    return text, footer_keyboard()
+    return text, footer_keyboard(channel_id)
 
 
 def build_full_roster_html(venue_name, channel_id, entries=None, catalog=None):
@@ -882,7 +882,7 @@ def publish_full_roster(bot, channel_id, text):
                 int(old_id),
                 parse_mode="HTML",
                 disable_web_page_preview=True,
-                reply_markup=footer_keyboard(),
+                reply_markup=footer_keyboard(channel_id),
             )
             set_channel_anchor(channel_id, ANCHOR_ROSTER, old_id)
             refresh_cross_nav_messages(bot, channel_id, skip=("roster",))
@@ -897,7 +897,7 @@ def publish_full_roster(bot, channel_id, text):
         text,
         parse_mode="HTML",
         disable_web_page_preview=True,
-        reply_markup=footer_keyboard(),
+        reply_markup=footer_keyboard(channel_id),
     )
     new_id = getattr(sent, "message_id", None)
     if new_id:

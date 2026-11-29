@@ -84,6 +84,30 @@ class FooterAttendanceTests(unittest.TestCase):
         self.assertIn(footer.FOOTER_TEXT.replace("{name}", "西港170💲外送"), text)
         staff_listing.assert_not_called()
 
+    def test_venue_footer_keyboard_uses_the_two_navigation_rows(self):
+        channel_id = str(STAFF_ARCHIVE_VENUES[5]["channel_id"])
+
+        rows = footer.footer_keyboard(channel_id).to_dict()["inline_keyboard"]
+
+        self.assertEqual([len(row) for row in rows], [3, 3])
+        self.assertEqual(
+            [button["text"] for row in rows for button in row],
+            ["东南亚大事件", "外送", "福利专区", "返回导航页", "机器人助理", "联系昊天"],
+        )
+        self.assertNotIn(
+            footer.MINIAPP_URL,
+            [button["url"] for row in rows for button in row],
+        )
+
+    def test_non_venue_footer_keyboard_keeps_existing_buttons(self):
+        rows = footer.footer_keyboard("-1002219602447").to_dict()["inline_keyboard"]
+
+        self.assertEqual([len(row) for row in rows], [1, 2, 1])
+        self.assertEqual(
+            [button["text"] for row in rows for button in row],
+            [footer.FOOTER_BUTTON, footer.BOT_BUTTON, footer.NAV_BUTTON, footer.CONTACT_BUTTON],
+        )
+
     @patch.object(footer, "staff_listing")
     @patch.object(footer, "current_shift_window")
     @patch.object(footer, "get_conn")

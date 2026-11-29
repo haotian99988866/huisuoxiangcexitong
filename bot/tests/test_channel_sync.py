@@ -726,8 +726,11 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(self.bot.send_message.await_args.args[1], "第一张\n\n第二张")
         self.assertNotIn("reply_to", self.bot.send_message.await_args.kwargs)
-        buttons = self.bot.send_message.await_args.kwargs["buttons"][0]
-        self.assertEqual([button.text for button in buttons], ["联系昊天", "西港娱乐", "会员充值"])
+        buttons = self.bot.send_message.await_args.kwargs["buttons"]
+        self.assertEqual([[button.text for button in row] for row in buttons], [
+            ["外送", "福利专区", "会所"],
+            ["导航首页", "昊天机器人", "联系昊天"],
+        ])
         self.assertEqual(self.status(), "sent")
         self.assertEqual(list(self.directory.glob("media-*")), [])
 

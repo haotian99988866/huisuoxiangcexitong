@@ -75,7 +75,13 @@ def _set_last(channel_id, message_id):
         conn.close()
 
 
-def footer_keyboard():
+def footer_keyboard(channel_id=None):
+    if channel_id is not None:
+        venue_id = LISTEN_CHANNELS.get(str(channel_id), {}).get("venue_id")
+        if venue_id in range(1, 7):
+            from post_navigation import venue_subchannel_keyboard
+
+            return venue_subchannel_keyboard()
     keyboard = types.InlineKeyboardMarkup()
     keyboard.add(types.InlineKeyboardButton(FOOTER_BUTTON, url=MINIAPP_URL))
     keyboard.row(
@@ -246,7 +252,7 @@ def post_footer(bot, channel_id):
             channel_id,
             text,
             parse_mode="HTML",
-            reply_markup=footer_keyboard(),
+            reply_markup=footer_keyboard(channel_id),
             disable_web_page_preview=True,
             disable_notification=True,
         )

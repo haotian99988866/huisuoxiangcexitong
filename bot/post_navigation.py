@@ -5,8 +5,9 @@ import threading
 import time
 
 import pymysql
-from telebot import apihelper, types
+from telebot import apihelper, types, util
 
+from config.channels import LISTEN_CHANNELS
 from db import get_conn
 from visit_stats import admin_ids
 
@@ -15,36 +16,70 @@ logger = logging.getLogger(__name__)
 CHANNEL_ID = -1002214279762
 GROUP_ID = -1002165469154
 NEWS_CHANNEL_ID = -1002402734271
-NEWS_TEXT = "联系昊天 · 西港娱乐 · 会员充值"
-NEWS_BUTTONS = (
-    ("联系昊天", "https://t.me/haotian99988866", "👤", "primary"),
-    ("西港娱乐", "https://t.me/haotianzhaopian_bot", "🎉", "success"),
-    ("会员充值", "https://t.me/haotianzhaopian_bot?startapp=membership", "💳", "success"),
+ACTIVITY_CHANNEL_ID = -1002404607810
+FEEDBACK_CHANNEL_ID = -1002371925352
+VENUE_CHANNEL_ID = -1002181104032
+DELIVERY_CHANNEL_ID = -1002239371429
+DELIVERY_SUBCHANNEL_IDS = frozenset((-1002219602447, -1002257887031, -1002433638615))
+VENUE_SUBCHANNEL_IDS = frozenset(
+    int(channel_id) for channel_id, config in LISTEN_CHANNELS.items()
+    if config["venue_id"] in range(1, 7)
 )
+CHANNEL_POST_CONTENT_TYPES = tuple(dict.fromkeys(("text", *util.content_type_media)))
 VENUE_MENU_URL = "https://t.me/wnshs01/22455"
 DELIVERY_MENU_URL = "https://t.me/qihaogg01/24437"
+NEWS_TEXT = "外送 · 福利专区 · 会所 · 导航首页 · 昊天机器人 · 联系昊天"
+NEWS_BUTTON_ROWS = (
+    (("外送", DELIVERY_MENU_URL, "", "success"),
+     ("福利专区", "https://t.me/cryymk", "", "primary"),
+     ("会所", VENUE_MENU_URL, "", "success")),
+    (("导航首页", "https://t.me/haotianyl99988866/14548", "", "primary"),
+     ("昊天机器人", "https://t.me/haotianzhaopian_bot", "", "success"),
+     ("联系昊天", "https://t.me/haotian99988866", "", "primary")),
+)
+NEWS_BUTTONS = tuple((text, url) for row in NEWS_BUTTON_ROWS for text, url, _, _ in row)
 VENUE_MENU_TEXT = "🏨 会所导航\n选择下方入口直达频道"
 DELIVERY_MENU_TEXT = "🛵 外送导航\n选择下方入口"
 VENUE_BUTTON_ROWS = (
-    (("名玺按摩", "https://t.me/nhlg01", "💆", "success"),
-     ("名玺选妃", "https://t.me/mingxi03", "👑", "success"),
-     ("名玺KTV", "https://t.me/sbhui01", "🎤", "success")),
-    (("大浪会所", "https://t.me/dlts02", "🏢", "success"),
-     ("帝豪会所", "https://t.me/dihao02", "🏰", "success"),
-     ("五象会所", "https://t.me/haotianydl99988866", "🏢", "success")),
+    (("名玺按摩", "https://t.me/nhlg01", "", "success"),
+     ("名玺选妃", "https://t.me/mingxi03", "", "success"),
+     ("名玺KTV", "https://t.me/sbhui01", "", "success")),
+    (("大浪会所", "https://t.me/dlts02", "", "success"),
+     ("帝豪会所", "https://t.me/dihao02", "", "success"),
+     ("五象会所", "https://t.me/haotianydl99988866", "", "success")),
     (("东南亚大事件", "https://t.me/haotiancm99988866", "", "primary"),
+     ("外送", DELIVERY_MENU_URL, "", "success"),
      ("福利专区", "https://t.me/cryymk", "", "primary")),
-    (("昊天机器人助理", "https://t.me/haotianzhaopian_bot", "", "primary"),
+    (("返回导航页", "https://t.me/haotianyl99988866/14548", "", "primary"),
+     ("机器人助理", "https://t.me/haotianzhaopian_bot", "", "primary"),
      ("联系昊天", "https://t.me/haotian99988866", "", "primary")),
 )
+VENUE_SUBCHANNEL_BUTTON_ROWS = VENUE_BUTTON_ROWS[2:]
 DELIVERY_BUTTON_ROWS = (
     (("170", "https://t.me/haotianws99988866", "🚘", "primary"),
      ("180", "https://t.me/haotiantk99988866", "🚘", "primary"),
      ("160", "https://t.me/jinb201", "🚘", "primary")),
-    (("返回主导航", "https://t.me/haotianyl99988866/14548", "", "success"),
-     ("昊天机器人助理", "https://t.me/haotianzhaopian_bot", "", "primary"),
+    (("东南亚大事件", "https://t.me/haotiancm99988866", "", "primary"),
+     ("会所", VENUE_MENU_URL, "", "success"),
+     ("福利专区", "https://t.me/cryymk", "", "primary")),
+    (("返回导航页", "https://t.me/haotianyl99988866/14548", "", "primary"),
+     ("机器人助理", "https://t.me/haotianzhaopian_bot", "", "primary"),
      ("联系昊天", "https://t.me/haotian99988866", "", "primary")),
 )
+CHANNEL_NAVIGATION_BUTTON_ROWS = (
+    (("外送", DELIVERY_MENU_URL, "", "success"),
+     ("福利专区", "https://t.me/cryymk", "", "primary"),
+     ("会所", VENUE_MENU_URL, "", "success")),
+    (("东南亚大事件", "https://t.me/haotiancm99988866", "", "primary"),
+     ("导航首页", "https://t.me/haotianyl99988866/14548", "", "primary")),
+    (("昊天机器人助手", "https://t.me/haotianzhaopian_bot", "", "primary"),
+     ("联系昊天", "https://t.me/haotian99988866", "", "primary")),
+)
+AUTO_NAVIGATION_CHANNEL_IDS = frozenset((
+    ACTIVITY_CHANNEL_ID, FEEDBACK_CHANNEL_ID, VENUE_CHANNEL_ID, DELIVERY_CHANNEL_ID,
+    *DELIVERY_SUBCHANNEL_IDS,
+    *VENUE_SUBCHANNEL_IDS,
+))
 NAVIGATION_TEXT = "西港生活服务导航\n会所 · 外送 · 资讯 · 影音，选择下方入口"
 ALBUM_QUIET_SECONDS = 20
 BUTTON_ROWS = (
@@ -77,7 +112,8 @@ def keyboard():
 
 def news_keyboard():
     markup = types.InlineKeyboardMarkup(row_width=3)
-    markup.row(*(_button(text, url, icon, style) for text, url, icon, style in NEWS_BUTTONS))
+    for row in NEWS_BUTTON_ROWS:
+        markup.row(*(_button(text, url, icon, style) for text, url, icon, style in row))
     return markup
 
 
@@ -85,8 +121,34 @@ def venue_keyboard():
     return _keyboard(VENUE_BUTTON_ROWS)
 
 
+def venue_subchannel_keyboard():
+    return _keyboard(VENUE_SUBCHANNEL_BUTTON_ROWS, row_width=3)
+
+
 def delivery_keyboard():
     return _keyboard(DELIVERY_BUTTON_ROWS)
+
+
+def delivery_subchannel_keyboard():
+    return _keyboard(DELIVERY_BUTTON_ROWS[1:], row_width=3)
+
+
+def channel_navigation_keyboard():
+    return _keyboard(CHANNEL_NAVIGATION_BUTTON_ROWS, row_width=3)
+
+
+def auto_navigation_keyboard(chat_id):
+    if chat_id in (ACTIVITY_CHANNEL_ID, FEEDBACK_CHANNEL_ID):
+        return channel_navigation_keyboard()
+    if chat_id == VENUE_CHANNEL_ID:
+        return venue_keyboard()
+    if chat_id in VENUE_SUBCHANNEL_IDS:
+        return venue_subchannel_keyboard()
+    if chat_id == DELIVERY_CHANNEL_ID:
+        return delivery_keyboard()
+    if chat_id in DELIVERY_SUBCHANNEL_IDS:
+        return delivery_subchannel_keyboard()
+    raise ValueError(f"No automatic navigation keyboard configured for chat {chat_id}")
 
 
 def enqueue_recent_news():
@@ -117,11 +179,14 @@ def enqueue_recent_news():
 
 
 def accepts(message):
-    if message.chat.id not in (CHANNEL_ID, GROUP_ID):
+    auto_navigation_channel = message.chat.id in AUTO_NAVIGATION_CHANNEL_IDS
+    if not auto_navigation_channel and message.chat.id not in (CHANNEL_ID, GROUP_ID):
         return False
-    if message.content_type not in ("text", "photo", "video"):
+    content_types = CHANNEL_POST_CONTENT_TYPES if auto_navigation_channel else ("text", "photo", "video")
+    if message.content_type not in content_types:
         return False
-    if getattr(message, "is_automatic_forward", False) or getattr(message, "via_bot", None):
+    if not auto_navigation_channel and (
+            getattr(message, "is_automatic_forward", False) or getattr(message, "via_bot", None)):
         return False
     author = getattr(message, "from_user", None)
     if author and author.is_bot:
@@ -130,7 +195,6 @@ def accepts(message):
         return False
     if message.chat.id == GROUP_ID:
         return bool(author and author.id in admin_ids())
-    # The owner confirmed that only their own posts are published in this channel.
     return True
 
 
@@ -301,6 +365,10 @@ def update(row, status, error=None, result_id=None, retry_seconds=0):
 def deliver(bot, row):
     news = row["chat_id"] == NEWS_CHANNEL_ID
     companion = news and row["first_message_id"] != row["last_message_id"]
+    auto_navigation_channel = row["chat_id"] in AUTO_NAVIGATION_CHANNEL_IDS
+    message_id = row["first_message_id"]
+    if auto_navigation_channel and row["post_key"].startswith("album:"):
+        message_id = row["last_message_id"]
     if companion:
         update(row, "skipped", "Multi-message news cannot carry direct buttons; no companion posted")
         return 1
@@ -317,7 +385,10 @@ def deliver(bot, row):
         if not visible:
             update(row, "skipped", "News expired or unavailable")
             return 1
-    markup = news_keyboard() if news else keyboard()
+    if auto_navigation_channel:
+        markup = auto_navigation_keyboard(row["chat_id"])
+    else:
+        markup = news_keyboard() if news else keyboard()
     options = {}
     if row["chat_id"] == GROUP_ID or companion:
         options["reply_parameters"] = types.ReplyParameters(
@@ -344,10 +415,11 @@ def deliver(bot, row):
             text = caption_text
             options["entities"] = entities
     try:
-        if ((row["chat_id"] == CHANNEL_ID and row["post_key"].startswith("message:"))
+        if (auto_navigation_channel
+                or (row["chat_id"] == CHANNEL_ID and row["post_key"].startswith("message:"))
                 or (news and not companion)):
             sent = bot.edit_message_reply_markup(chat_id=row["chat_id"],
-                                                 message_id=row["first_message_id"],
+                                                 message_id=message_id,
                                                  reply_markup=markup, timeout=20)
         else:
             sent = bot.send_message(row["chat_id"], text, reply_markup=markup,
@@ -355,7 +427,7 @@ def deliver(bot, row):
                                     timeout=20, **options)
     except apihelper.ApiTelegramException as error:
         if error.error_code == 400 and "message is not modified" in error.description.lower():
-            update(row, "sent", result_id=row["first_message_id"])
+            update(row, "sent", result_id=message_id)
             logger.info("News navigation already present for %s", row["post_key"])
             return 1
         if error.error_code == 429:
@@ -371,7 +443,7 @@ def deliver(bot, row):
         logger.exception("Navigation send outcome unknown for %s:%s; not resent",
                          row["chat_id"], row["post_key"])
     else:
-        result_id = sent.message_id if sent is not True else row["first_message_id"]
+        result_id = sent.message_id if sent is not True else message_id
         if album and caption_text:
             update(row, "sending", result_id=result_id)
             try:

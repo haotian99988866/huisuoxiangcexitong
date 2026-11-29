@@ -847,13 +847,16 @@ def handle_navigation_album_edit(message):
 
 @bot.message_handler(func=post_navigation.accepts, content_types=["text", "photo", "video"],
                      chat_types=["group", "supergroup"])
-@bot.channel_post_handler(func=post_navigation.accepts, content_types=["text", "photo", "video"])
+@bot.channel_post_handler(func=post_navigation.accepts,
+                           content_types=post_navigation.CHANNEL_POST_CONTENT_TYPES)
 def handle_post_navigation(message):
     try:
         post_navigation.enqueue(message)
     except pymysql.MySQLError:
         logger.exception("Cannot queue navigation for chat %s message %s",
                          message.chat.id, message.message_id)
+    if message.chat.id in post_navigation.AUTO_NAVIGATION_CHANNEL_IDS:
+        return ContinueHandling()
 
 
 @bot.message_handler(content_types=['photo'])

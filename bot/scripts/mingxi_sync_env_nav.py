@@ -46,7 +46,7 @@ def main():
             int(args.msg_id),
             parse_mode="HTML",
             disable_web_page_preview=True,
-            reply_markup=footer_keyboard(),
+            reply_markup=footer_keyboard(channel_id),
         )
     except telebot.apihelper.ApiTelegramException as exc:
         if "message is not modified" not in str(exc).lower():

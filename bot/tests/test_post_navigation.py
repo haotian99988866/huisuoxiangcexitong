@@ -7,6 +7,7 @@ import uuid
 import pymysql
 from telebot import apihelper
 
+from config.channels import LISTEN_CHANNELS
 from db import get_conn
 import post_navigation as navigation
 
@@ -51,39 +52,111 @@ class NavigationTests(unittest.TestCase):
 
     def test_venue_and_delivery_submenus_keep_all_destinations(self):
         venue_rows = navigation.venue_keyboard().to_dict()["inline_keyboard"]
-        self.assertEqual([len(row) for row in venue_rows], [3, 3, 2, 2])
+        self.assertEqual([len(row) for row in venue_rows], [3, 3, 3, 3])
         self.assertEqual([button["text"] for row in venue_rows for button in row],
-                         ["💆 名玺按摩", "👑 名玺选妃", "🎤 名玺KTV",
-                          "🏢 大浪会所", "🏰 帝豪会所", "🏢 五象会所",
-                          "东南亚大事件", "福利专区", "昊天机器人助理", "联系昊天"])
+                         ["名玺按摩", "名玺选妃", "名玺KTV",
+                          "大浪会所", "帝豪会所", "五象会所",
+                          "东南亚大事件", "外送", "福利专区",
+                          "返回导航页", "机器人助理", "联系昊天"])
         self.assertEqual([button["url"] for row in venue_rows for button in row],
                          ["https://t.me/nhlg01", "https://t.me/mingxi03", "https://t.me/sbhui01",
                           "https://t.me/dlts02", "https://t.me/dihao02", "https://t.me/haotianydl99988866",
-                          "https://t.me/haotiancm99988866", "https://t.me/cryymk",
-                          "https://t.me/haotianzhaopian_bot", "https://t.me/haotian99988866"])
+                          "https://t.me/haotiancm99988866", navigation.DELIVERY_MENU_URL, "https://t.me/cryymk",
+                          "https://t.me/haotianyl99988866/14548", "https://t.me/haotianzhaopian_bot",
+                          "https://t.me/haotian99988866"])
         self.assertTrue(all(button["style"] == "success" for row in venue_rows[:2] for button in row))
-        self.assertTrue(all(button["style"] == "primary" for row in venue_rows[2:] for button in row))
+        self.assertEqual([button["style"] for button in venue_rows[2]],
+                         ["primary", "success", "primary"])
+        self.assertTrue(all(button["style"] == "primary" for button in venue_rows[3]))
 
         delivery_rows = navigation.delivery_keyboard().to_dict()["inline_keyboard"]
-        self.assertEqual([len(row) for row in delivery_rows], [3, 3])
+        self.assertEqual([len(row) for row in delivery_rows], [3, 3, 3])
         self.assertEqual([button["text"] for row in delivery_rows for button in row],
-                         ["🚘 170", "🚘 180", "🚘 160", "返回主导航",
-                          "昊天机器人助理", "联系昊天"])
+                         ["🚘 170", "🚘 180", "🚘 160", "东南亚大事件", "会所",
+                          "福利专区", "返回导航页", "机器人助理", "联系昊天"])
         self.assertEqual([button["url"] for row in delivery_rows for button in row],
                          ["https://t.me/haotianws99988866", "https://t.me/haotiantk99988866",
-                          "https://t.me/jinb201", "https://t.me/haotianyl99988866/14548",
-                          "https://t.me/haotianzhaopian_bot", "https://t.me/haotian99988866"])
+                          "https://t.me/jinb201", "https://t.me/haotiancm99988866",
+                          navigation.VENUE_MENU_URL, "https://t.me/cryymk",
+                          "https://t.me/haotianyl99988866/14548", "https://t.me/haotianzhaopian_bot",
+                          "https://t.me/haotian99988866"])
         self.assertEqual([button["style"] for button in delivery_rows[0]],
                          ["primary", "primary", "primary"])
         self.assertEqual([button["style"] for button in delivery_rows[1]],
-                         ["success", "primary", "primary"])
+                         ["primary", "success", "primary"])
+        self.assertTrue(all(button["style"] == "primary" for button in delivery_rows[2]))
 
-    def test_news_keyboard_uses_styled_static_emoji_buttons(self):
-        buttons = navigation.news_keyboard().to_dict()["inline_keyboard"][0]
-        self.assertEqual([button["text"] for button in buttons],
-                         ["👤 联系昊天", "🎉 西港娱乐", "💳 会员充值"])
-        self.assertEqual([button["style"] for button in buttons], ["primary", "success", "success"])
-        self.assertEqual([button["url"] for button in buttons], [url for _, url, _, _ in navigation.NEWS_BUTTONS])
+    def test_channel_navigation_keyboards_are_selected_by_chat(self):
+        rows = navigation.channel_navigation_keyboard().to_dict()["inline_keyboard"]
+        self.assertEqual([len(row) for row in rows], [3, 2, 2])
+        self.assertEqual([button["text"] for row in rows for button in row],
+                         ["外送", "福利专区", "会所", "东南亚大事件",
+                          "导航首页", "昊天机器人助手", "联系昊天"])
+        self.assertEqual([button["url"] for row in rows for button in row],
+                         [navigation.DELIVERY_MENU_URL, "https://t.me/cryymk", navigation.VENUE_MENU_URL,
+                          "https://t.me/haotiancm99988866", "https://t.me/haotianyl99988866/14548",
+                          "https://t.me/haotianzhaopian_bot", "https://t.me/haotian99988866"])
+        for chat_id, keyboard in (
+            (navigation.ACTIVITY_CHANNEL_ID, navigation.channel_navigation_keyboard()),
+            (navigation.FEEDBACK_CHANNEL_ID, navigation.channel_navigation_keyboard()),
+            (navigation.VENUE_CHANNEL_ID, navigation.venue_keyboard()),
+            (navigation.DELIVERY_CHANNEL_ID, navigation.delivery_keyboard()),
+            *((chat_id, navigation.venue_subchannel_keyboard())
+              for chat_id in navigation.VENUE_SUBCHANNEL_IDS),
+            *((chat_id, navigation.delivery_subchannel_keyboard())
+              for chat_id in navigation.DELIVERY_SUBCHANNEL_IDS),
+        ):
+            self.assertEqual(navigation.auto_navigation_keyboard(chat_id).to_dict(),
+                             keyboard.to_dict())
+        self.assertEqual(navigation.VENUE_SUBCHANNEL_IDS, {
+            int(channel_id) for channel_id, config in LISTEN_CHANNELS.items()
+            if config["venue_id"] in range(1, 7)
+        })
+        venue_subchannel_rows = navigation.venue_subchannel_keyboard().to_dict()["inline_keyboard"]
+        self.assertEqual([[button["text"] for button in row] for row in venue_subchannel_rows], [
+            ["东南亚大事件", "外送", "福利专区"],
+            ["返回导航页", "机器人助理", "联系昊天"],
+        ])
+        self.assertEqual([[button["url"] for button in row] for row in venue_subchannel_rows], [
+            ["https://t.me/haotiancm99988866", navigation.DELIVERY_MENU_URL, "https://t.me/cryymk"],
+            ["https://t.me/haotianyl99988866/14548", "https://t.me/haotianzhaopian_bot",
+             "https://t.me/haotian99988866"],
+        ])
+        self.assertEqual([[button["style"] for button in row] for row in venue_subchannel_rows], [
+            ["primary", "success", "primary"],
+            ["primary", "primary", "primary"],
+        ])
+        subchannel_rows = navigation.delivery_subchannel_keyboard().to_dict()["inline_keyboard"]
+        self.assertEqual([[button["text"] for button in row] for row in subchannel_rows], [
+            ["东南亚大事件", "会所", "福利专区"],
+            ["返回导航页", "机器人助理", "联系昊天"],
+        ])
+        self.assertEqual([[button["url"] for button in row] for row in subchannel_rows], [
+            ["https://t.me/haotiancm99988866", navigation.VENUE_MENU_URL, "https://t.me/cryymk"],
+            ["https://t.me/haotianyl99988866/14548", "https://t.me/haotianzhaopian_bot",
+             "https://t.me/haotian99988866"],
+        ])
+        with self.assertRaises(ValueError):
+            navigation.auto_navigation_keyboard(-100)
+
+    def test_news_keyboard_uses_two_rows_of_plain_text_buttons(self):
+        rows = navigation.news_keyboard().to_dict()["inline_keyboard"]
+        self.assertEqual([[button["text"] for button in row] for row in rows], [
+            ["外送", "福利专区", "会所"],
+            ["导航首页", "昊天机器人", "联系昊天"],
+        ])
+        self.assertEqual([[button["style"] for button in row] for row in rows], [
+            ["success", "primary", "success"],
+            ["primary", "success", "primary"],
+        ])
+        self.assertEqual([[button["url"] for button in row] for row in rows], [
+            [navigation.DELIVERY_MENU_URL, "https://t.me/cryymk", navigation.VENUE_MENU_URL],
+            ["https://t.me/haotianyl99988866/14548", "https://t.me/haotianzhaopian_bot",
+             "https://t.me/haotian99988866"],
+        ])
+        self.assertEqual(navigation.NEWS_BUTTONS, tuple(
+            (button["text"], button["url"]) for row in rows for button in row
+        ))
 
     def test_only_target_messages_owner_group_posts_and_supported_media(self):
         owner = SimpleNamespace(id=123, is_bot=False)
@@ -102,6 +175,19 @@ class NavigationTests(unittest.TestCase):
                 post = message()
                 setattr(post, attr, value)
                 self.assertFalse(navigation.accepts(post))
+
+    def test_auto_navigation_channels_accept_future_channel_posts(self):
+        for chat_id in navigation.AUTO_NAVIGATION_CHANNEL_IDS:
+            for content_type in ("text", "photo", "document", "video"):
+                post = message(chat=chat_id)
+                post.content_type = content_type
+                self.assertTrue(navigation.accepts(post))
+            for attr, value in (("is_automatic_forward", True), ("via_bot", object())):
+                post = message(chat=chat_id)
+                setattr(post, attr, value)
+                self.assertTrue(navigation.accepts(post))
+        post = message(chat=navigation.FEEDBACK_CHANNEL_ID, user=SimpleNamespace(id=1, is_bot=True))
+        self.assertFalse(navigation.accepts(post))
 
     def test_group_replies_and_channel_companions(self):
         bot = Mock()
@@ -142,6 +228,12 @@ class NavigationTests(unittest.TestCase):
         with patch("post_navigation.enqueue") as enqueue:
             main.handle_post_navigation(message())
         enqueue.assert_called_once()
+        auto_post = message(chat=navigation.ACTIVITY_CHANNEL_ID)
+        auto_post.content_type = "document"
+        with patch("post_navigation.enqueue") as enqueue:
+            result = main.handle_post_navigation(auto_post)
+        enqueue.assert_called_once_with(auto_post)
+        self.assertIsInstance(result, main.ContinueHandling)
 
     def test_rate_limit_and_unknown_send_do_not_duplicate(self):
         bot = Mock()
@@ -173,6 +265,55 @@ class NavigationTests(unittest.TestCase):
         update.assert_called_once_with(row, "sent", result_id=1)
         bot.send_message.assert_not_called()
         self.assertNotIn("text", bot.edit_message_reply_markup.call_args.kwargs)
+
+    def test_auto_navigation_posts_use_the_channel_specific_keyboard(self):
+        bot = Mock()
+        bot.edit_message_reply_markup.return_value = True
+        rows = (
+            {"chat_id": navigation.ACTIVITY_CHANNEL_ID, "post_key": "message:701",
+             "first_message_id": 701, "last_message_id": 701},
+            {"chat_id": navigation.FEEDBACK_CHANNEL_ID, "post_key": "album:grp",
+             "first_message_id": 801, "last_message_id": 802},
+            {"chat_id": navigation.VENUE_CHANNEL_ID, "post_key": "message:901",
+             "first_message_id": 901, "last_message_id": 901},
+            {"chat_id": navigation.DELIVERY_CHANNEL_ID, "post_key": "message:1001",
+             "first_message_id": 1001, "last_message_id": 1001},
+            {"chat_id": -1002324026180, "post_key": "message:1401",
+             "first_message_id": 1401, "last_message_id": 1401},
+            {"chat_id": -1002323001411, "post_key": "message:1501",
+             "first_message_id": 1501, "last_message_id": 1501},
+            {"chat_id": -1002442225595, "post_key": "message:1601",
+             "first_message_id": 1601, "last_message_id": 1601},
+            {"chat_id": -1002219327758, "post_key": "message:1701",
+             "first_message_id": 1701, "last_message_id": 1701},
+            {"chat_id": -1002242001555, "post_key": "message:1801",
+             "first_message_id": 1801, "last_message_id": 1801},
+            {"chat_id": -1002242032486, "post_key": "message:1901",
+             "first_message_id": 1901, "last_message_id": 1901},
+            {"chat_id": -1002219602447, "post_key": "message:1101",
+             "first_message_id": 1101, "last_message_id": 1101},
+            {"chat_id": -1002257887031, "post_key": "message:1201",
+             "first_message_id": 1201, "last_message_id": 1201},
+            {"chat_id": -1002433638615, "post_key": "message:1301",
+             "first_message_id": 1301, "last_message_id": 1301},
+        )
+        expected_row_lengths = (
+            ([3, 2, 2], [3, 2, 2], [3, 3, 3, 3], [3, 3, 3])
+            + ([3, 3],) * (len(navigation.VENUE_SUBCHANNEL_IDS)
+                           + len(navigation.DELIVERY_SUBCHANNEL_IDS))
+        )
+        for row, expected_message_id, expected_lengths in zip(
+                rows, (701, 802, 901, 1001, 1401, 1501, 1601, 1701, 1801, 1901,
+                       1101, 1201, 1301), expected_row_lengths):
+            with patch("post_navigation.update") as update:
+                navigation.deliver(bot, row)
+            self.assertEqual(bot.edit_message_reply_markup.call_args.kwargs["message_id"],
+                             expected_message_id)
+            markup = bot.edit_message_reply_markup.call_args.kwargs["reply_markup"].to_dict()["inline_keyboard"]
+            self.assertEqual([len(button_row) for button_row in markup], expected_lengths)
+            update.assert_called_once_with(row, "sent", result_id=expected_message_id)
+            bot.reset_mock()
+        bot.send_message.assert_not_called()
 
     def test_album_captions_move_to_button_message_after_confirmed_send(self):
         bot = Mock()
@@ -286,10 +427,10 @@ class NavigationQueueTests(unittest.TestCase):
         navigation.deliver(bot, jobs[0])
         navigation.deliver(bot, jobs[1])
         rows = bot.edit_message_reply_markup.call_args.kwargs["reply_markup"].to_dict()["inline_keyboard"]
-        self.assertEqual([button["text"] for button in rows[0]],
-                         ["👤 联系昊天", "🎉 西港娱乐", "💳 会员充值"])
-        self.assertEqual([button["style"] for button in rows[0]], ["primary", "success", "success"])
-        self.assertEqual(rows[0][-1]["url"], "https://t.me/haotianzhaopian_bot?startapp=membership")
+        self.assertEqual([[button["text"] for button in row] for row in rows], [
+            ["外送", "福利专区", "会所"],
+            ["导航首页", "昊天机器人", "联系昊天"],
+        ])
         bot.send_message.assert_not_called()
 
     def test_new_album_never_sends_standalone_reply(self):

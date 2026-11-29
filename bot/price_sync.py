@@ -97,7 +97,7 @@ def _mingxi(bot, services):
         text = mingxi.build_full_roster_html("名玺水汇会所", channel_id, catalog=current_catalog())
         _edit(lambda: bot.edit_message_text(text, channel_id, roster_id, parse_mode="HTML",
                                             disable_web_page_preview=True,
-                                            reply_markup=mingxi.footer_keyboard(), timeout=20), roster_id)
+                                            reply_markup=mingxi.footer_keyboard(channel_id), timeout=20), roster_id)
     attendance_id = mingxi.get_channel_anchor(channel_id, mingxi.ANCHOR_ATTENDANCE)
     if attendance_id:
         attendance = mingxi.load_latest_mingxi_attendance()
@@ -178,7 +178,7 @@ def _club(bot, venue_id, services):
         text = footer.footer_text(config["channel_id"])
         _edit(lambda: bot.edit_message_text(text, config["channel_id"], footer_id, parse_mode="HTML",
                                             disable_web_page_preview=True,
-                                            reply_markup=footer.footer_keyboard(), timeout=20), footer_id)
+                                            reply_markup=footer.footer_keyboard(config["channel_id"]), timeout=20), footer_id)
 
 
 def sync_venue(bot, venue_id, services):
