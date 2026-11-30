@@ -8,11 +8,13 @@ import re
 import threading
 import time
 
+import pymysql
 import telebot
 from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 from db import get_conn
 from duty_shift import current_shift_window
+from post_navigation import venue_subchannel_keyboard
 from price_catalog import format_price
 
 logger = logging.getLogger(__name__)
@@ -69,7 +71,7 @@ def ensure_tables():
                 """
                 INSERT INTO massage_channel_state(channel_id,state_key,msg_id)
                 VALUES(%s,'directory',%s)
-                ON DUPLICATE KEY UPDATE msg_id=VALUES(msg_id)
+                ON DUPLICATE KEY UPDATE channel_id=channel_id
                 """,
                 (CHANNEL_ID, DIRECTORY_MESSAGE_ID),
             )
@@ -161,6 +163,42 @@ def _set_state_message_id(key, msg_id):
         conn.commit()
     finally:
         conn.close()
+
+
+def _begin_attendance_send(old_id):
+    ensure_tables()
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.executemany(
+                """
+                INSERT INTO massage_channel_state(channel_id,state_key,msg_id)
+                VALUES(%s,%s,%s)
+                ON DUPLICATE KEY UPDATE msg_id=VALUES(msg_id)
+                """,
+                [(CHANNEL_ID, "attendance_previous", old_id or 0),
+                 (CHANNEL_ID, "attendance", -1)],
+            )
+        conn.commit()
+    except pymysql.MySQLError:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def _delete_previous_attendance(bot):
+    previous_id = _state_message_id("attendance_previous")
+    if not previous_id:
+        return
+    try:
+        _wait_for_edit_slot()
+        if bot.delete_message(int(CHANNEL_ID), previous_id, timeout=20) is not True:
+            raise RuntimeError("未确认删除旧按摩出勤消息")
+    except telebot.apihelper.ApiTelegramException as exc:
+        if exc.error_code != 400 or "message to delete not found" not in str(exc.description).lower():
+            raise
+    _set_state_message_id("attendance_previous", 0)
 
 
 def record_photo_attendance_code(code, published_at):
@@ -361,21 +399,20 @@ def staff_caption(staff_id, code, duty_date=None):
 
 
 def _staff_markup(staff_id, code):
-    markup = InlineKeyboardMarkup()
-    markup.add(
+    markup = InlineKeyboardMarkup(row_width=2)
+    markup.row(
         InlineKeyboardButton(
             f"查看{code}详细档案",
             url=f"https://t.me/haotianzhaopian_bot?startapp=staff_1_{staff_id}",
-        )
-    )
-    markup.add(
+        ),
         InlineKeyboardButton(
             "西港会所导航",
             url="https://t.me/haotianyl99988866",
-        )
+        ),
     )
-    markup.add(
-        InlineKeyboardButton("联系昊天", url="https://t.me/haotian99988866")
+    markup.row(
+        InlineKeyboardButton("昊天机器人助手", url="https://t.me/haotianzhaopian_bot"),
+        InlineKeyboardButton("联系昊天", url="https://t.me/haotian99988866"),
     )
     return markup
 
@@ -470,18 +507,7 @@ def directory_text():
 
 
 def _directory_markup():
-    markup = InlineKeyboardMarkup()
-    markup.add(InlineKeyboardButton(
-        "查看全部技师档案",
-        url="https://t.me/haotianzhaopian_bot?startapp=venue",
-    ))
-    markup.add(InlineKeyboardButton(
-        "西港会所导航", url="https://t.me/haotianyl99988866"
-    ))
-    markup.add(InlineKeyboardButton(
-        "联系昊天", url="https://t.me/haotian99988866"
-    ))
-    return markup
+    return venue_subchannel_keyboard()
 
 
 def _post_message_ids(codes):
@@ -575,22 +601,14 @@ def refresh_directory(bot):
     text = directory_text()
     if len(text) > 4096:
         raise ValueError("Massage directory exceeds Telegram text limit")
-    if msg_id:
-        try:
-            _edit_text(bot, msg_id, text, _directory_markup())
-            return msg_id
-        except telebot.apihelper.ApiTelegramException as exc:
-            logger.warning("Cannot edit massage directory: %s", exc)
-    sent = bot.send_message(
-        int(CHANNEL_ID),
-        text,
-        parse_mode="HTML",
-        disable_web_page_preview=True,
-        reply_markup=_directory_markup(),
-        disable_notification=True,
-    )
-    _set_state_message_id("directory", sent.message_id)
-    return sent.message_id
+    if not msg_id:
+        raise RuntimeError("按摩技师档案目录编号缺失，请人工核实")
+    try:
+        _edit_text(bot, msg_id, text, _directory_markup())
+    except telebot.apihelper.ApiTelegramException as exc:
+        if exc.error_code != 400 or "message is not modified" not in str(exc.description).lower():
+            raise
+    return msg_id
 
 
 def _fire_directory_refresh(bot):
@@ -707,32 +725,20 @@ def publish_attendance(bot, attendance, source_message):
         old_id = _state_message_id("attendance")
         if old_id == -1:
             raise RuntimeError("按摩出勤完整版发送结果未确认，请核对频道并修复消息编号后再发布")
-        sent_id = None
-        if old_id:
-            try:
-                _edit_text(bot, old_id, text, _directory_markup())
-                sent_id = old_id
-            except telebot.apihelper.ApiTelegramException as exc:
-                description = str(exc.description).lower()
-                if exc.error_code == 400 and "message is not modified" in description:
-                    sent_id = old_id
-                elif exc.error_code == 400 and "message to edit not found" in description:
-                    logger.warning("按摩出勤旧消息 %s 不存在，将发布新完整版", old_id)
-                else:
-                    raise
-        if sent_id is None:
-            _set_state_message_id("attendance", -1)
-            _wait_for_edit_slot()
-            sent = bot.send_message(
-                int(CHANNEL_ID),
-                text,
-                parse_mode="HTML",
-                disable_web_page_preview=True,
-                reply_markup=_directory_markup(),
-                disable_notification=True,
-            )
-            sent_id = sent.message_id
-            _set_state_message_id("attendance", sent_id)
+        _delete_previous_attendance(bot)
+        _begin_attendance_send(old_id)
+        _wait_for_edit_slot()
+        sent = bot.send_message(
+            int(CHANNEL_ID),
+            text,
+            parse_mode="HTML",
+            disable_web_page_preview=True,
+            reply_markup=_directory_markup(),
+            disable_notification=True,
+        )
+        sent_id = sent.message_id
+        _set_state_message_id("attendance", sent_id)
+        _delete_previous_attendance(bot)
         if source_message:
             bot.delete_message(
                 source_message.chat.id,
@@ -744,7 +750,7 @@ def publish_attendance(bot, attendance, source_message):
 
 
 def _fire_photo_attendance_refresh(
-    bot, key, token, shift_start, shift_end, shift
+    bot, key, token, shift_start, shift_end, shift, after_message_id
 ):
     with _attendance_timers_lock:
         current = _attendance_timers.get(key)
@@ -752,6 +758,10 @@ def _fire_photo_attendance_refresh(
             return
         del _attendance_timers[key]
     try:
+        if after_message_id:
+            attendance_id = _state_message_id("attendance")
+            if attendance_id and attendance_id > after_message_id:
+                return
         attendance = _load_attendance_for_shift(shift_start, shift_end, shift)
         if attendance:
             publish_attendance(bot, attendance, None)
@@ -759,14 +769,14 @@ def _fire_photo_attendance_refresh(
         logger.exception("按摩出勤图片触发的名单刷新失败 shift=%s", shift_start)
 
 
-def schedule_photo_attendance_refresh(bot, published_at):
+def schedule_photo_attendance_refresh(bot, published_at, *, after_message_id=None):
     shift_start, shift_end, shift = current_shift_window(published_at)
     key = f"{CHANNEL_ID}:{shift_start.isoformat()}"
     token = object()
     timer = threading.Timer(
         SYNC_DELAY,
         _fire_photo_attendance_refresh,
-        args=(bot, key, token, shift_start, shift_end, shift),
+        args=(bot, key, token, shift_start, shift_end, shift, after_message_id),
     )
     timer.daemon = True
     with _attendance_timers_lock:

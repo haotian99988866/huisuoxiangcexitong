@@ -817,6 +817,22 @@ def handle_stats(message):
 
 
 # ===== 处理照片消息（更新封面） =====
+@bot.channel_post_handler(
+    func=lambda message: str(message.chat.id) == "-1002324026180",
+    content_types=list(dict.fromkeys(
+        ["text"] + util.content_type_media + util.content_type_service
+    )),
+)
+def schedule_massage_attendance_after_post(message):
+    text = message.text or message.caption or ""
+    author = getattr(message, "from_user", None)
+    if not getattr(author, "is_bot", False) and not is_massage_complete_message(text):
+        schedule_photo_attendance_refresh(
+            bot, datetime.now(), after_message_id=message.message_id
+        )
+    return ContinueHandling()
+
+
 @bot.channel_post_handler(func=venue_content_monitor.matches, content_types=[
     "text", "photo", "video", "document", "audio", "voice", "video_note",
     "animation", "sticker",
@@ -1552,6 +1568,7 @@ if __name__ == "__main__":
     ensure_staff_tables()
     ensure_massage_channel_tables()
     seed_massage_channel_posts()
+    schedule_photo_attendance_refresh(bot, datetime.now())
     start_staff_worker()
     from mingxi_shift_cleanup import start_worker as start_mingxi_shift_cleanup_worker
     start_mingxi_shift_cleanup_worker(bot)
