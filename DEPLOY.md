@@ -534,6 +534,10 @@ bot\venv\Scripts\python.exe bot\movie_ingest.py status --source xmdm888
 
 前端浏览统计使用 `AnalyticsTracker`；不再保留未调用的旧 `trackVisit` 请求封装。后端旧接口继续兼容，不删除历史访问记录。
 
+## 福利专区频道按钮
+
+主机器人为 `@cryymk`（频道 ID `-1003911112320`）的新频道帖子自动附加影音导航按钮；按钮行及目标链接集中配置在 `bot/post_navigation.py`。机器人需在该频道具备发帖和编辑消息权限。修改配置后重启主机器人，重启前确认没有集中发图或待处理消息；已有帖子不会自动回填按钮。
+
 ## 图片加载
 
 技师照片、外送图片和观影封面在首次请求后缓存到服务端本地；Windows 默认目录为 `%LOCALAPPDATA%\Huisuo\image-cache`（未设置时使用系统临时目录）。缓存以 Telegram 文件 ID 的哈希隔离，重启 API 后仍可复用，写入时清理超过 7 天或总量超过 256 MB 的旧缓存。同一图片的并发首次请求合并下载。

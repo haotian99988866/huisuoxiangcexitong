@@ -20,6 +20,7 @@ ACTIVITY_CHANNEL_ID = -1002404607810
 FEEDBACK_CHANNEL_ID = -1002371925352
 VENUE_CHANNEL_ID = -1002181104032
 DELIVERY_CHANNEL_ID = -1002239371429
+WELFARE_CHANNEL_ID = -1003911112320
 DELIVERY_SUBCHANNEL_IDS = frozenset((-1002219602447, -1002257887031, -1002433638615))
 VENUE_SUBCHANNEL_IDS = frozenset(
     int(channel_id) for channel_id, config in LISTEN_CHANNELS.items()
@@ -75,8 +76,26 @@ CHANNEL_NAVIGATION_BUTTON_ROWS = (
     (("昊天机器人助手", "https://t.me/haotianzhaopian_bot", "", "primary"),
      ("联系昊天", "https://t.me/haotian99988866", "", "primary")),
 )
+WELFARE_BUTTON_ROWS = (
+    (("Ai动漫小说", "https://t.me/htwssp"),
+     ("音乐收藏", "https://t.me/haotiandkhy99988866")),
+    (("电影|电视剧|动漫|动漫|综艺", "https://t.me/haotianyingyuan"),),
+    (("日本高清AV", "https://t.me/rhgqTg"),
+     ("欧美高清AV", "https://t.me/omgqTg"),
+     ("韩国三级", "https://t.me/hgsjtg")),
+    (("国产AV", "https://t.me/gcceTg"),
+     ("国产视频", "https://t.me/haotianyl299988866"),
+     ("国产三级片", "https://t.me/gcsjht")),
+    (("模特私拍", "https://t.me/jpmtTG"),
+     ("会所探花", "https://t.me/gcthTg"),
+     ("网红主播大秀", "https://t.me/dydmdsj")),
+    (("综合大事件和西港外送", "https://t.me/haotiancm99988866"),),
+    (("西港娱乐导航", "http://t.me/haotianyl99988866"),),
+    (("联系昊天", "http://t.me/haotian99988866y"),),
+)
 AUTO_NAVIGATION_CHANNEL_IDS = frozenset((
     ACTIVITY_CHANNEL_ID, FEEDBACK_CHANNEL_ID, VENUE_CHANNEL_ID, DELIVERY_CHANNEL_ID,
+    WELFARE_CHANNEL_ID,
     *DELIVERY_SUBCHANNEL_IDS,
     *VENUE_SUBCHANNEL_IDS,
 ))
@@ -137,9 +156,18 @@ def channel_navigation_keyboard():
     return _keyboard(CHANNEL_NAVIGATION_BUTTON_ROWS, row_width=3)
 
 
+def welfare_keyboard():
+    markup = types.InlineKeyboardMarkup(row_width=3)
+    for row in WELFARE_BUTTON_ROWS:
+        markup.row(*(types.InlineKeyboardButton(text, url=url) for text, url in row))
+    return markup
+
+
 def auto_navigation_keyboard(chat_id):
     if chat_id in (ACTIVITY_CHANNEL_ID, FEEDBACK_CHANNEL_ID):
         return channel_navigation_keyboard()
+    if chat_id == WELFARE_CHANNEL_ID:
+        return welfare_keyboard()
     if chat_id == VENUE_CHANNEL_ID:
         return venue_keyboard()
     if chat_id in VENUE_SUBCHANNEL_IDS:

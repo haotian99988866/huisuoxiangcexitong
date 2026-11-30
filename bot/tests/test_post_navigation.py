@@ -99,6 +99,7 @@ class NavigationTests(unittest.TestCase):
         for chat_id, keyboard in (
             (navigation.ACTIVITY_CHANNEL_ID, navigation.channel_navigation_keyboard()),
             (navigation.FEEDBACK_CHANNEL_ID, navigation.channel_navigation_keyboard()),
+            (navigation.WELFARE_CHANNEL_ID, navigation.welfare_keyboard()),
             (navigation.VENUE_CHANNEL_ID, navigation.venue_keyboard()),
             (navigation.DELIVERY_CHANNEL_ID, navigation.delivery_keyboard()),
             *((chat_id, navigation.venue_subchannel_keyboard())
@@ -138,6 +139,32 @@ class NavigationTests(unittest.TestCase):
         ])
         with self.assertRaises(ValueError):
             navigation.auto_navigation_keyboard(-100)
+
+    def test_welfare_keyboard_uses_eight_rows_and_requested_links(self):
+        rows = navigation.welfare_keyboard().to_dict()["inline_keyboard"]
+        self.assertEqual([len(row) for row in rows], [2, 1, 3, 3, 3, 1, 1, 1])
+        self.assertEqual([[button["text"] for button in row] for row in rows], [
+            ["Ai动漫小说", "音乐收藏"],
+            ["电影|电视剧|动漫|动漫|综艺"],
+            ["日本高清AV", "欧美高清AV", "韩国三级"],
+            ["国产AV", "国产视频", "国产三级片"],
+            ["模特私拍", "会所探花", "网红主播大秀"],
+            ["综合大事件和西港外送"],
+            ["西港娱乐导航"],
+            ["联系昊天"],
+        ])
+        self.assertEqual([[button["url"] for button in row] for row in rows], [
+            ["https://t.me/htwssp", "https://t.me/haotiandkhy99988866"],
+            ["https://t.me/haotianyingyuan"],
+            ["https://t.me/rhgqTg", "https://t.me/omgqTg", "https://t.me/hgsjtg"],
+            ["https://t.me/gcceTg", "https://t.me/haotianyl299988866", "https://t.me/gcsjht"],
+            ["https://t.me/jpmtTG", "https://t.me/gcthTg", "https://t.me/dydmdsj"],
+            ["https://t.me/haotiancm99988866"],
+            ["http://t.me/haotianyl99988866"],
+            ["http://t.me/haotian99988866y"],
+        ])
+        self.assertEqual(navigation.auto_navigation_keyboard(navigation.WELFARE_CHANNEL_ID).to_dict(),
+                         navigation.welfare_keyboard().to_dict())
 
     def test_news_keyboard_uses_two_rows_of_plain_text_buttons(self):
         rows = navigation.news_keyboard().to_dict()["inline_keyboard"]
@@ -274,6 +301,8 @@ class NavigationTests(unittest.TestCase):
              "first_message_id": 701, "last_message_id": 701},
             {"chat_id": navigation.FEEDBACK_CHANNEL_ID, "post_key": "album:grp",
              "first_message_id": 801, "last_message_id": 802},
+            {"chat_id": navigation.WELFARE_CHANNEL_ID, "post_key": "message:2001",
+             "first_message_id": 2001, "last_message_id": 2001},
             {"chat_id": navigation.VENUE_CHANNEL_ID, "post_key": "message:901",
              "first_message_id": 901, "last_message_id": 901},
             {"chat_id": navigation.DELIVERY_CHANNEL_ID, "post_key": "message:1001",
@@ -298,12 +327,13 @@ class NavigationTests(unittest.TestCase):
              "first_message_id": 1301, "last_message_id": 1301},
         )
         expected_row_lengths = (
-            ([3, 2, 2], [3, 2, 2], [3, 3, 3, 3], [3, 3, 3])
+            ([3, 2, 2], [3, 2, 2], [2, 1, 3, 3, 3, 1, 1, 1],
+             [3, 3, 3, 3], [3, 3, 3])
             + ([3, 3],) * (len(navigation.VENUE_SUBCHANNEL_IDS)
                            + len(navigation.DELIVERY_SUBCHANNEL_IDS))
         )
         for row, expected_message_id, expected_lengths in zip(
-                rows, (701, 802, 901, 1001, 1401, 1501, 1601, 1701, 1801, 1901,
+                rows, (701, 802, 2001, 901, 1001, 1401, 1501, 1601, 1701, 1801, 1901,
                        1101, 1201, 1301), expected_row_lengths):
             with patch("post_navigation.update") as update:
                 navigation.deliver(bot, row)
