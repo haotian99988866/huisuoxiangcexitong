@@ -1,6 +1,7 @@
 import html
 import logging
 import re
+import unicodedata
 
 from db import get_conn
 
@@ -207,24 +208,31 @@ def movie_catalog(category=None, query=None, limit=120, page=1):
             if category:
                 conditions.append("category = %s")
                 params.append(category)
+            having_parts, search_params = [], []
             if query:
-                like = f"%{query}%"
-                conditions.append("(series LIKE %s OR title LIKE %s OR tags LIKE %s)")
-                params.extend([like, like, like])
+                for term in query.split():
+                    escaped = term.replace("=", "==").replace("%", "=%").replace("_", "=_")
+                    like = f"%{escaped}%"
+                    having_parts.append(
+                        "MAX(series LIKE %s ESCAPE '=' OR title LIKE %s ESCAPE '=' "
+                        "OR tags LIKE %s ESCAPE '=') = 1"
+                    )
+                    search_params.extend([like, like, like])
             where = ("WHERE " + " AND ".join(conditions)) if conditions else ""
+            having = " HAVING " + " AND ".join(having_parts) if having_parts else ""
             cursor.execute(
                 f"SELECT COUNT(*) AS n FROM (SELECT series,category FROM movie_videos {where}"
-                " GROUP BY series,category) matching_series", params)
+                f" GROUP BY series,category{having}) matching_series", params + search_params)
             matching_total = cursor.fetchone()["n"]
             cursor.execute(
                 f"""
                 SELECT series, category, COUNT(DISTINCT title) AS episodes,
                        MIN(message_id) AS first_id, MAX(message_id) AS last_id
                 FROM movie_videos {where}
-                GROUP BY series, category
+                GROUP BY series, category {having}
                 ORDER BY last_id DESC,series,category LIMIT %s OFFSET %s
                 """,
-                params + [limit, (page - 1) * limit],
+                params + search_params + [limit, (page - 1) * limit],
             )
             series = cursor.fetchall()
 
@@ -261,30 +269,77 @@ def movie_catalog(category=None, query=None, limit=120, page=1):
     }
 
 
-def movie_episodes(series, limit=500):
+def _episode_number(title):
+    title = unicodedata.normalize("NFKC", title)
+    if "》" in title:
+        title = title.split("》", 1)[1]
+    if re.search(r"第\s*[0-9零〇一二两三四五六七八九十百千]+\s*季", title):
+        return None
+    matches = list(re.finditer(r"第\s*([0-9零〇一二两三四五六七八九十百千]+)\s*[集话話]", title))
+    if len(matches) != 1 or re.match(r"\s*[-–—~至到]\s*(?:第\s*)?[0-9零〇一二两三四五六七八九十百千]", title[matches[0].end():]):
+        return None
+    value = matches[0].group(1)
+    if value.isascii() and value.isdigit():
+        return int(value)
+    digits = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4,
+              "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+    units = {"十": 10, "百": 100, "千": 1000}
+    if any(char not in digits and char not in units for char in value):
+        return None
+    if all(char in digits for char in value):
+        return int("".join(str(digits[char]) for char in value))
+    if not re.fullmatch(r"[一二两三四五六七八九]?千(?:零?[一二两三四五六七八九]百)?(?:零?[一二两三四五六七八九]?十)?(?:零?[一二两三四五六七八九])?|[一二两三四五六七八九]?百(?:零?[一二两三四五六七八九]?十)?(?:零?[一二两三四五六七八九])?|[一二两三四五六七八九]?十(?:[一二两三四五六七八九])?", value):
+        return None
+    total, digit = 0, 0
+    for char in value:
+        if char in digits:
+            digit = digits[char]
+        else:
+            total += (digit or 1) * units[char]
+            digit = 0
+    return total + digit
+
+
+def movie_episodes(series, limit=500, category=None):
     conn = get_conn()
     try:
         with conn.cursor() as cursor:
             # 同一集重复发布时只保留最新一条
+            category_filter = " AND category = %s" if category else ""
+            params = [MOVIE_CHANNEL_ID, series]
+            if category:
+                params.append(category)
+            params.extend([MOVIE_CHANNEL_ID, series])
+            if category:
+                params.append(category)
+            params.append(limit)
             cursor.execute(
                 "SELECT message_id, title, duration, thumb_file_id, thumb_url "
-                "FROM movie_videos WHERE channel_id = %s AND series = %s AND message_id IN ("
+                f"FROM movie_videos WHERE channel_id = %s AND series = %s{category_filter} AND message_id IN ("
                 "  SELECT MAX(message_id) FROM movie_videos "
-                "  WHERE channel_id = %s AND series = %s GROUP BY title) "
+                f"  WHERE channel_id = %s AND series = %s{category_filter} GROUP BY title) "
                 "ORDER BY message_id LIMIT %s",
-                (MOVIE_CHANNEL_ID, series, MOVIE_CHANNEL_ID, series, limit),
+                params,
             )
             rows = cursor.fetchall()
     finally:
         conn.close()
+    numbered = sorted(
+        (row for row in rows if _episode_number(row["title"]) is not None),
+        key=lambda row: _episode_number(row["title"]),
+    )
+    numbered_iter = iter(numbered)
+    ordered = [next(numbered_iter) if _episode_number(row["title"]) is not None else row
+               for row in rows]
     return [
         {
             "title": row["title"],
+            "episode_number": _episode_number(row["title"]),
             "duration": row["duration"],
             "thumb": _thumb(row),
             "url": _post_url(row["message_id"]),
         }
-        for row in rows
+        for row in ordered
     ]
 
 

@@ -1202,7 +1202,8 @@ def webhook():
             series = str(data.get("series") or "").strip()[:255]
             if not series:
                 return jsonify({"error": "请提供剧集名称"}), 400
-            return jsonify({"episodes": movie_episodes(series)})
+            category = str(data.get("category") or "").strip()[:50] or None
+            return jsonify({"episodes": movie_episodes(series, category=category)})
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
         except pymysql.MySQLError:

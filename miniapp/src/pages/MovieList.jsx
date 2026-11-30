@@ -12,6 +12,7 @@ import usePagedCatalog from '../utils/usePagedCatalog'
 import { LoadMore } from '../components/ContinuousList'
 
 const seriesKey = item => JSON.stringify([item.category, item.name])
+const EPISODES_PER_PAGE = 50
 const coverUrl = cover => !cover ? '' : /^https?:/.test(cover) ? cover : mediaUrl(`${API_BASE_URL}/${cover}`)
 export const openMovie = href => {
   const url = new URL(href)
@@ -54,6 +55,7 @@ export default function MovieList() {
   const [attempt, setAttempt] = useState(0)
   const [openSeries, setOpenSeries] = useState(null)
   const [episodeData, setEpisodeData] = useState({ loading: true, episodes: [], error: '' })
+  const [episodePage, setEpisodePage] = useState(0)
   const searchRef = useRef(null)
   useModuleScroll('movies', catalog.ready && !openSeries)
   useEffect(() => subscribeFullscreen(setFullscreen), [])
@@ -67,7 +69,8 @@ export default function MovieList() {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 15000)
     setEpisodeData({ loading: true, episodes: [], error: '' })
-    post({ action: 'get_movie_series', series: openSeries.name }, controller.signal)
+    setEpisodePage(0)
+    post({ action: 'get_movie_series', series: openSeries.name, category: openSeries.category }, controller.signal)
       .then(result => { if (active) setEpisodeData({ loading: false, episodes: result.episodes, error: '' }) })
       .catch(failure => {
         if (active) setEpisodeData({ loading: false, episodes: [], error: failure.name === 'AbortError' ? '选集加载超时，请重试' : failure.message })
@@ -90,7 +93,7 @@ export default function MovieList() {
         event.preventDefault(); setQuery(queryInput.trim()); searchRef.current?.blur()
       }}>
         <ModuleIcon name="search" />
-        <input ref={searchRef} type="search" aria-label="搜索片名" placeholder="搜索电影、电视剧、综艺"
+        <input ref={searchRef} type="search" aria-label="搜索片名或剧集" placeholder="搜索片名或剧集"
           value={queryInput} maxLength={50} enterKeyHint="search" onChange={event => setQueryInput(event.target.value)} />
         {queryInput && <button type="button" aria-label="清空片名搜索" onClick={() => { setQueryInput(''); setQuery('') }}>✕</button>}
         <button type="submit">搜索</button>
@@ -106,19 +109,28 @@ export default function MovieList() {
       <section className="movie-detail">
         <Cover src={openSeries.cover} />
         <div><span className="movie-kicker">{openSeries.category || '影视'}</span><h1>{openSeries.name}</h1>
-          <p>共 {openSeries.episodes} 集 · 选择剧集后在 Telegram 中播放</p></div>
+          <p>共 {openSeries.episodes} 个播放入口 · 选择后在 Telegram 中播放</p></div>
       </section>
       <div className="movie-section-heading"><h2>选集播放</h2><span>{episodeData.loading ? '读取中…' : episodeData.error ? '加载失败' : `${episodeData.episodes.length} 个播放入口`}</span></div>
       {episodeData.loading ? <p className="movie-state" role="status">正在加载剧集…</p>
         : episodeData.error ? <div className="movie-state" role="alert"><p>{episodeData.error}</p><button onClick={() => setAttempt(value => value + 1)}>重新加载选集</button></div>
-          : <div className="movie-episodes">
-            {episodeData.episodes.map((episode, index) => <button type="button" key={episode.url} onClick={() => openMovie(episode.url)}>
-              <span className="movie-episode-number">{String(index + 1).padStart(2, '0')}</span>
+          : <>
+            {openSeries.episodes > episodeData.episodes.length && <p className="movie-limit">当前显示前 {episodeData.episodes.length} 个播放入口，更多内容请前往频道查看。</p>}
+            {episodeData.episodes.length > EPISODES_PER_PAGE && <nav className="movie-episode-pages" aria-label="播放入口分段">
+              {Array.from({ length: Math.ceil(episodeData.episodes.length / EPISODES_PER_PAGE) }, (_, index) =>
+                <button type="button" key={index} aria-pressed={episodePage === index} onClick={() => setEpisodePage(index)}>
+                  第 {index * EPISODES_PER_PAGE + 1}–{Math.min((index + 1) * EPISODES_PER_PAGE, episodeData.episodes.length)} 项
+                </button>)}
+            </nav>}
+            <div className="movie-episodes">
+            {episodeData.episodes.slice(episodePage * EPISODES_PER_PAGE, (episodePage + 1) * EPISODES_PER_PAGE).map(episode => <button type="button" key={episode.url} onClick={() => openMovie(episode.url)}>
+              <span className="movie-episode-number">{episode.episode_number != null ? `第${episode.episode_number}集` : '播放'}</span>
               <span><strong>{episode.title}</strong><small>{durationText(episode.duration) || '在 Telegram 中播放'}</small></span>
               <span aria-hidden="true">▷</span>
             </button>)}
             {!episodeData.episodes.length && <p className="movie-state">暂无可用剧集。</p>}
-          </div>}
+            </div>
+          </>}
     </> : <>
       <div className="movie-section-heading"><div>
         <h1>{query ? `“${query}”的搜索结果` : category || '全部影片'}</h1>
@@ -132,7 +144,7 @@ export default function MovieList() {
           : <div className="movie-grid">{data.series.map(item => <button type="button" className="movie-card"
             key={seriesKey(item)} onClick={() => openItem(item)}>
             <div className="movie-poster"><Cover src={item.cover} />
-              <span className="movie-card-badge">{item.url ? '直接播放' : `共 ${item.episodes} 集`}</span>
+              <span className="movie-card-badge">{item.url ? '直接播放' : `${item.episodes} 个入口`}</span>
               <span className="movie-card-play" aria-hidden="true">▷</span>
             </div>
             <h2>{item.name}</h2><p>{item.category || '影视'} · {item.url ? '在 Telegram 中播放' : '点击选集'}</p>

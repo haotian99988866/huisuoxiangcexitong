@@ -33,12 +33,16 @@
 .movie-detail > .movie-cover { width: 120px; flex-shrink: 0; border-radius: 12px; }
 .movie-detail h1 { font-size: 22px; line-height: 1.5; margin: 8px 0; overflow-wrap: anywhere; }
 .movie-detail p { color: var(--ink-muted); font-size: 12px; line-height: 1.7; }
+.movie-limit { color: var(--ink-muted); font-size: 12px; line-height: 1.6; margin-bottom: 10px; }
+.movie-episode-pages { display: flex; gap: 8px; overflow-x: auto; padding: 0 0 12px; }
+.movie-episode-pages button { flex-shrink: 0; min-height: 44px; padding: 8px 12px; border: 1px solid var(--ink-line); border-radius: 12px; background: var(--ink-reading); color: var(--ink-muted); font: inherit; font-size: 13px; cursor: pointer; }
+.movie-episode-pages button[aria-pressed="true"] { background: var(--ink-wash); color: var(--ink-accent); font-weight: 700; }
 .movie-episodes { display: grid; gap: 10px; }
 .movie-episodes button { display: flex; gap: 12px; align-items: center; min-height: 70px; padding: 12px; text-align: left; border: 1px solid var(--ink-line); border-radius: 14px; background: var(--ink-reading); color: var(--ink-text); font: inherit; cursor: pointer; }
 .movie-episodes button > span:nth-child(2) { flex: 1; min-width: 0; }
 .movie-episodes strong { display: block; font-size: 14px; overflow-wrap: anywhere; }
 .movie-episodes small { display: block; font-size: 11px; color: var(--ink-muted); margin-top: 5px; }
-.movie-episode-number { color: var(--ink-accent); font-size: 18px; }
+.movie-episode-number { color: var(--ink-accent); font-size: 14px; white-space: nowrap; }
 .movies-page button:focus-visible, .movie-search input:focus-visible { outline: 2px solid var(--ink-accent); outline-offset: 3px; }
 @media (min-width: 600px) { .movie-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (min-width: 900px) { .movie-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
