@@ -9,6 +9,7 @@ from telebot import apihelper, types, util
 
 from config.channels import LISTEN_CHANNELS
 from db import get_conn
+from mingxi_channel_album import MINGXI_CHANNEL_ID
 from visit_stats import admin_ids
 
 
@@ -25,6 +26,10 @@ DELIVERY_SUBCHANNEL_IDS = frozenset((-1002219602447, -1002257887031, -1002433638
 VENUE_SUBCHANNEL_IDS = frozenset(
     int(channel_id) for channel_id, config in LISTEN_CHANNELS.items()
     if config["venue_id"] in range(1, 7)
+)
+NO_AUTO_NAVIGATION_CHANNEL_IDS = frozenset(
+    int(channel_id) for channel_id, config in LISTEN_CHANNELS.items()
+    if config["venue_id"] in range(4, 10)
 )
 CHANNEL_POST_CONTENT_TYPES = tuple(dict.fromkeys(("text", *util.content_type_media)))
 VENUE_MENU_URL = "https://t.me/wnshs01/22455"
@@ -207,8 +212,12 @@ def enqueue_recent_news():
 
 
 def accepts(message):
+    if message.chat.id in NO_AUTO_NAVIGATION_CHANNEL_IDS:
+        return False
     auto_navigation_channel = message.chat.id in AUTO_NAVIGATION_CHANNEL_IDS
     if not auto_navigation_channel and message.chat.id not in (CHANNEL_ID, GROUP_ID):
+        return False
+    if str(message.chat.id) == MINGXI_CHANNEL_ID and message.content_type == "photo":
         return False
     content_types = CHANNEL_POST_CONTENT_TYPES if auto_navigation_channel else ("text", "photo", "video")
     if message.content_type not in content_types:
@@ -391,6 +400,9 @@ def update(row, status, error=None, result_id=None, retry_seconds=0):
 
 
 def deliver(bot, row):
+    if row["chat_id"] in NO_AUTO_NAVIGATION_CHANNEL_IDS:
+        update(row, "skipped", "Automatic navigation disabled for this channel")
+        return 1
     news = row["chat_id"] == NEWS_CHANNEL_ID
     companion = news and row["first_message_id"] != row["last_message_id"]
     auto_navigation_channel = row["chat_id"] in AUTO_NAVIGATION_CHANNEL_IDS

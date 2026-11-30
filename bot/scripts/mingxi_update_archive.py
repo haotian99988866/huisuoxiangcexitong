@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 import sys
 
@@ -27,6 +28,10 @@ from welcome import BOT_URL, CHANNEL_URL, CONTACT_URL
 INTERVAL = 5
 
 
+class ArchiveUpdateBusy(RuntimeError):
+    pass
+
+
 def caption(code, board_name, catalog=PRICES):
     board = next((item for item in catalog["mingxiBoardPrices"]
                   if item["board"] == board_name), None)
@@ -38,6 +43,17 @@ def caption(code, board_name, catalog=PRICES):
     price = " / ".join(choices) if choices else "待确认"
     return (f"【名玺人员档案】\n工号：{code}\n类别：{board_name or '待确认'}\n"
             f"价格：{price}")
+
+
+def caption_with_original(original, code, board_name, catalog=PRICES):
+    original = original or ""
+    section = caption(code, board_name, catalog)
+    pattern = r"(?:^|\n\n)【名玺人员档案】\n工号：[^\n]*\n类别：[^\n]*\n价格：[^\n]*$"
+    original = re.sub(pattern, "", original)
+    text = f"{original}\n\n{section}" if original else section
+    if len(text.encode("utf-16-le")) // 2 > 1024:
+        raise ValueError("caption_too_long")
+    return text
 
 
 def keyboard(row, username):
@@ -56,6 +72,8 @@ def original_issue(message):
         return "missing_photo"
     if message.grouped_id:
         return "media_group_no_buttons"
+    if message.entities:
+        return "formatted_caption_requires_review"
     return None
 
 
@@ -91,7 +109,8 @@ def current_prices():
         conn.close()
 
 
-async def run(bot, reader, after, limit, apply=False, boards=None):
+async def run(bot, reader, after, limit, apply=False, boards=None, rows=None):
+    targeted = rows is not None
     me = bot.get_me()
     member = bot.get_chat_member(int(MINGXI_CHANNEL_ID), me.id)
     if not me.username or not getattr(member, "can_edit_messages", False):
@@ -99,7 +118,8 @@ async def run(bot, reader, after, limit, apply=False, boards=None):
     channel = await reader.get_entity("mingxi03")
     if channel.id != int(MINGXI_CHANNEL_ID[4:]):
         raise RuntimeError("名玺频道身份不匹配")
-    rows = candidates(after, limit)
+    if rows is None:
+        rows = candidates(after, limit)
     counts = {"checked": 0, "eligible": 0, "updated": 0, "already_updated": 0,
               "review": 0, "last_message_id": after, "review_messages": []}
     if not rows:
@@ -120,18 +140,23 @@ async def run(bot, reader, after, limit, apply=False, boards=None):
             counts["review"] += 1
             counts["review_messages"].append({"message_id": row["msg_id"], "reason": issue})
             continue
+        catalog, _revision = current_prices()
+        try:
+            text = caption_with_original(message.message, row["code"], board_name, catalog)
+        except ValueError as error:
+            counts["review"] += 1
+            counts["review_messages"].append({"message_id": row["msg_id"], "reason": str(error)})
+            continue
         counts["eligible"] += 1
         if not apply:
             continue
         await asyncio.sleep(INTERVAL)
-        catalog, _revision = current_prices()
         markup = keyboard(row, me.username)
-        text = caption(row["code"], board_name, catalog)
         try:
             result = bot.edit_message_caption(text, int(MINGXI_CHANNEL_ID), row["msg_id"],
-                                              reply_markup=markup, timeout=20)
+                                              reply_markup=markup, parse_mode=None, timeout=20)
         except apihelper.ApiTelegramException as error:
-            if error.error_code == 429:
+            if error.error_code == 429 and not targeted:
                 wait = (error.result_json.get("parameters") or {}).get("retry_after")
                 if type(wait) is int and wait > 0:
                     await asyncio.sleep(wait + 1)
@@ -156,7 +181,7 @@ async def run(bot, reader, after, limit, apply=False, boards=None):
     return counts
 
 
-async def main_async(args, bot=None, boards=None):
+async def _main_async(args, bot=None, boards=None, rows=None):
     load_dotenv(Path(__file__).resolve().parent.parent / ".env")
     token = os.environ.get("TELEGRAM_BOT_TOKEN")
     if not token:
@@ -179,8 +204,10 @@ async def main_async(args, bot=None, boards=None):
         failures = []
         while True:
             try:
-                result = await run(bot, reader, after, args.limit, args.apply, boards=boards)
+                result = await run(bot, reader, after, args.limit, args.apply, boards=boards, rows=rows)
             except errors.FloodWaitError as error:
+                if rows is not None:
+                    raise
                 await asyncio.sleep(error.seconds + 1)
                 raise RuntimeError("频道读取限流，已等待指定时间，请核对后重试") from error
             print(json.dumps(result, ensure_ascii=False), flush=True)
@@ -192,6 +219,23 @@ async def main_async(args, bot=None, boards=None):
         return failures
     finally:
         await reader.disconnect()
+
+
+async def main_async(args, bot=None, boards=None, rows=None):
+    conn = get_conn()
+    locked = False
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT GET_LOCK('mingxi_archive_caption_update',30) AS acquired")
+            locked = bool(cur.fetchone()["acquired"])
+        if not locked:
+            raise ArchiveUpdateBusy("名玺档案更新正在进行，请稍后重试")
+        return await _main_async(args, bot=bot, boards=boards, rows=rows)
+    finally:
+        if locked:
+            with conn.cursor() as cur:
+                cur.execute("SELECT RELEASE_LOCK('mingxi_archive_caption_update')")
+        conn.close()
 
 
 def main():

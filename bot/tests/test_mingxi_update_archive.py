@@ -29,6 +29,16 @@ class MingxiArchiveUpdateTests(unittest.TestCase):
         self.assertIsNone(update.original_issue(message("old text", reply_markup=object())))
         self.assertEqual(update.original_issue(None), "missing_photo")
         self.assertEqual(update.original_issue(message(grouped_id=7)), "media_group_no_buttons")
+        self.assertEqual(update.original_issue(message(entities=[object()])), "formatted_caption_requires_review")
+
+    def test_caption_preserves_original_and_updates_existing_section(self):
+        first = update.caption_with_original("原始说明", "123", "1号牌")
+        updated = update.caption_with_original(first, "123", "2号牌")
+        self.assertTrue(updated.startswith("原始说明\n\n"))
+        self.assertEqual(updated.count("【名玺人员档案】"), 1)
+        self.assertIn("类别：2号牌", updated)
+        with self.assertRaisesRegex(ValueError, "caption_too_long"):
+            update.caption_with_original("😀" * 510, "123", "1号牌")
 
     def test_ambiguous_identity_uses_generic_archive_button(self):
         markup = update.keyboard({"staff_id": 25, "exact_photo": 0}, "example_bot").to_dict()
@@ -54,7 +64,7 @@ class MingxiArchiveUpdateTests(unittest.TestCase):
             counts = asyncio.run(update.run(bot, reader, 0, 1, apply=True))
         self.assertEqual(counts["updated"], 1)
         text = bot.edit_message_caption.call_args.args[0]
-        self.assertNotIn("原说明", text)
+        self.assertIn("旧价格\n\n【名玺人员档案】", text)
         self.assertNotIn("价格为现有价目表参考", text)
         self.assertIn("半价 $139 · 45分钟", text)
 

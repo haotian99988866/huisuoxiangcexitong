@@ -82,6 +82,10 @@ def footer_keyboard(channel_id=None):
             from post_navigation import venue_subchannel_keyboard
 
             return venue_subchannel_keyboard()
+        if venue_id in (7, 8, 9):
+            from post_navigation import delivery_subchannel_keyboard
+
+            return delivery_subchannel_keyboard()
     keyboard = types.InlineKeyboardMarkup()
     keyboard.add(types.InlineKeyboardButton(FOOTER_BUTTON, url=MINIAPP_URL))
     keyboard.row(

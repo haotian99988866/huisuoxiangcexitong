@@ -208,13 +208,39 @@ class NavigationTests(unittest.TestCase):
             for content_type in ("text", "photo", "document", "video"):
                 post = message(chat=chat_id)
                 post.content_type = content_type
-                self.assertTrue(navigation.accepts(post))
+                expected = not (
+                    chat_id in navigation.NO_AUTO_NAVIGATION_CHANNEL_IDS
+                    or (str(chat_id) == navigation.MINGXI_CHANNEL_ID and content_type == "photo")
+                )
+                self.assertEqual(navigation.accepts(post), expected)
             for attr, value in (("is_automatic_forward", True), ("via_bot", object())):
                 post = message(chat=chat_id)
+                post.content_type = "video"
                 setattr(post, attr, value)
-                self.assertTrue(navigation.accepts(post))
+                self.assertEqual(navigation.accepts(post), chat_id not in navigation.NO_AUTO_NAVIGATION_CHANNEL_IDS)
         post = message(chat=navigation.FEEDBACK_CHANNEL_ID, user=SimpleNamespace(id=1, is_bot=True))
         self.assertFalse(navigation.accepts(post))
+
+    def test_mingxi_photo_albums_do_not_enqueue_navigation(self):
+        for album in (None, "album-1"):
+            self.assertFalse(navigation.accepts(message(chat=int(navigation.MINGXI_CHANNEL_ID), album=album)))
+        self.assertTrue(navigation.accepts(message(chat=-1002324026180, album="album-1")))
+
+    def test_six_channels_skip_single_posts_albums_and_already_queued_jobs(self):
+        channels = {-1002219327758, -1002242032486, -1002242001555,
+                    -1002219602447, -1002257887031, -1002433638615}
+        self.assertEqual(navigation.NO_AUTO_NAVIGATION_CHANNEL_IDS, channels)
+        bot = Mock()
+        for chat_id in channels:
+            for album in (None, "album-1"):
+                self.assertFalse(navigation.accepts(message(chat=chat_id, album=album)))
+                row = {"chat_id": chat_id, "post_key": "album:1" if album else "message:1",
+                       "first_message_id": 1, "last_message_id": 1}
+                with patch("post_navigation.update") as update:
+                    navigation.deliver(bot, row)
+                update.assert_called_once_with(row, "skipped", "Automatic navigation disabled for this channel")
+        bot.edit_message_reply_markup.assert_not_called()
+        bot.send_message.assert_not_called()
 
     def test_group_replies_and_channel_companions(self):
         bot = Mock()
@@ -313,28 +339,14 @@ class NavigationTests(unittest.TestCase):
              "first_message_id": 1501, "last_message_id": 1501},
             {"chat_id": -1002442225595, "post_key": "message:1601",
              "first_message_id": 1601, "last_message_id": 1601},
-            {"chat_id": -1002219327758, "post_key": "message:1701",
-             "first_message_id": 1701, "last_message_id": 1701},
-            {"chat_id": -1002242001555, "post_key": "message:1801",
-             "first_message_id": 1801, "last_message_id": 1801},
-            {"chat_id": -1002242032486, "post_key": "message:1901",
-             "first_message_id": 1901, "last_message_id": 1901},
-            {"chat_id": -1002219602447, "post_key": "message:1101",
-             "first_message_id": 1101, "last_message_id": 1101},
-            {"chat_id": -1002257887031, "post_key": "message:1201",
-             "first_message_id": 1201, "last_message_id": 1201},
-            {"chat_id": -1002433638615, "post_key": "message:1301",
-             "first_message_id": 1301, "last_message_id": 1301},
         )
         expected_row_lengths = (
             ([3, 2, 2], [3, 2, 2], [2, 1, 3, 3, 3, 1, 1, 1],
              [3, 3, 3, 3], [3, 3, 3])
-            + ([3, 3],) * (len(navigation.VENUE_SUBCHANNEL_IDS)
-                           + len(navigation.DELIVERY_SUBCHANNEL_IDS))
+            + ([3, 3],) * 3
         )
         for row, expected_message_id, expected_lengths in zip(
-                rows, (701, 802, 2001, 901, 1001, 1401, 1501, 1601, 1701, 1801, 1901,
-                       1101, 1201, 1301), expected_row_lengths):
+                rows, (701, 802, 2001, 901, 1001, 1401, 1501, 1601), expected_row_lengths):
             with patch("post_navigation.update") as update:
                 navigation.deliver(bot, row)
             self.assertEqual(bot.edit_message_reply_markup.call_args.kwargs["message_id"],

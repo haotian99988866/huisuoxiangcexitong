@@ -61,6 +61,7 @@ from publisher import (
     publisher_ids,
     video_media,
 )
+from footer import QUIET_SECONDS as FOOTER_QUIET_SECONDS
 from footer import ensure_tables as ensure_footer_tables, post_footer, schedule_footer
 from admin import (
     BROADCAST_CONTENT_TYPES,
@@ -1055,6 +1056,10 @@ def handle_photo_message(message):
         raise
     saved = time.monotonic()
 
+    if venue_config["venue_id"] == PLATE_CODE_VENUE_ID:
+        from mingxi_photo_archive_updates import enqueue as enqueue_mingxi_archive_update
+        enqueue_mingxi_archive_update(message, result)
+
     if venue_config["venue_id"] in (4, 5, 6):
         from venue_duty_cleanup import record_media
         record_media(message, venue_config["venue_id"])
@@ -1570,6 +1575,8 @@ if __name__ == "__main__":
     seed_massage_channel_posts()
     schedule_photo_attendance_refresh(bot, datetime.now())
     start_staff_worker()
+    from mingxi_photo_archive_updates import start_worker as start_mingxi_photo_archive_worker
+    start_mingxi_photo_archive_worker(bot)
     from mingxi_shift_cleanup import start_worker as start_mingxi_shift_cleanup_worker
     start_mingxi_shift_cleanup_worker(bot)
     from venue_archive_channel import start_workers as start_staff_archive_channel_workers
@@ -1578,7 +1585,8 @@ if __name__ == "__main__":
         from price_sync import start_worker as start_price_sync_worker
         start_price_sync_worker(bot)
     for venue_id in (4, 5, 6):
-        schedule_footer(bot, STAFF_ARCHIVE_VENUES[venue_id]["channel_id"])
+        schedule_footer(bot, STAFF_ARCHIVE_VENUES[venue_id]["channel_id"],
+                        delay=FOOTER_QUIET_SECONDS + (venue_id - 4) * 5)
     from staff_management import ensure_tables as ensure_staff_management_tables, start_worker as start_staff_management_worker
     ensure_staff_management_tables()
     from staff_customer_duty import ensure_tables as ensure_customer_duty_tables
