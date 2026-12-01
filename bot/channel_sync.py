@@ -623,6 +623,18 @@ async def run(mode, directory, news_only=False):
             except RuntimeError:
                 logger.exception("Service collector unavailable; existing news workers remain active")
 
+        async def monitor_adult():
+            from adult_ingest import worker as adult_worker
+            while True:
+                try:
+                    await adult_worker(directory)
+                except RuntimeError:
+                    logger.exception("Adult collector unavailable; existing workers remain active")
+                    return
+                except (OSError, ValueError, sqlite3.Error):
+                    logger.exception("Adult collector stopped; retrying in 30 seconds")
+                    await asyncio.sleep(30)
+
         logger.info("READY: news sources=%s -> @haotiancm99988866; news_only=%s",
                     ",".join(name for name, _ in NEWS_SOURCES), news_only)
         async with asyncio.TaskGroup() as tasks:
@@ -634,6 +646,7 @@ async def run(mode, directory, news_only=False):
                 tasks.create_task(movie_worker(user, bot, directory))
                 tasks.create_task(playback_worker())
                 tasks.create_task(monitor_services())
+                tasks.create_task(monitor_adult())
             tasks.create_task(worker(user, bot, sources, target, store, directory))
             tasks.create_task(announcement_worker(bot, target, store))
             for source in sources:

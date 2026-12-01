@@ -82,6 +82,7 @@ from subscribe import (
 from welcome import is_menu_message, send_help, send_menu_link, send_welcome, show_screen
 import news_subscription
 import post_navigation
+import channel_text_navigation
 import menu_messages
 from visit_stats import admin_ids, ensure_table, format_stats
 from relay import (
@@ -862,6 +863,17 @@ def handle_navigation_album_edit(message):
     return ContinueHandling()
 
 
+@bot.channel_post_handler(func=channel_text_navigation.accepts,
+                          content_types=post_navigation.CHANNEL_POST_CONTENT_TYPES)
+def handle_channel_text_navigation(message):
+    try:
+        channel_text_navigation.enqueue(message)
+    except pymysql.MySQLError:
+        logger.exception("Cannot queue text navigation for chat %s message %s",
+                         message.chat.id, message.message_id)
+    return ContinueHandling()
+
+
 @bot.message_handler(func=post_navigation.accepts, content_types=["text", "photo", "video"],
                      chat_types=["group", "supergroup"])
 @bot.channel_post_handler(func=post_navigation.accepts,
@@ -1600,6 +1612,7 @@ if __name__ == "__main__":
     news_subscription.ensure_tables()
     news_subscription.start_worker(bot)
     post_navigation.start_worker(bot)
+    channel_text_navigation.start_worker()
     menu_messages.ensure_tables()
     from subscription_center import start_worker as start_subscription_center
     start_subscription_center(bot)

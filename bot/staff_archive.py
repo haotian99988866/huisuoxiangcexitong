@@ -353,7 +353,7 @@ def listing(data, admin=False):
                 "ORDER BY p.last_seen DESC,p.id DESC LIMIT 1) AS cover,"
                 "(SELECT COUNT(*) FROM staff_photos p WHERE p.staff_id=m.id) AS photo_count "
                 f"FROM staff_members m WHERE {where} ORDER BY m.id DESC", args)
-            members = cur.fetchall()
+            members = list(cur.fetchall())
             cur.execute("SELECT category,name,price FROM service_items WHERE venue_id=%s", (venue_id,))
             services = cur.fetchall()
             price_catalog = None

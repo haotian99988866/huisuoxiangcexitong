@@ -126,6 +126,19 @@ class StaffArchiveTests(unittest.TestCase):
                 self.assertIn("m.adult_confirmed=1", sql)
                 self.assertIn("m.venue_id NOT IN (4,5,6)", sql)
 
+    def test_empty_staff_listing_accepts_mysql_tuple(self):
+        connection = MagicMock()
+        cursor = connection.cursor.return_value.__enter__.return_value
+        cursor.fetchone.side_effect = [None, {"total": 0}, {"pending": 0}]
+        cursor.fetchall.side_effect = [(), ()]
+
+        with patch.object(staff_archive, "get_conn", return_value=connection):
+            result = staff_archive.listing({"venue_id": 1, "mode": "duty"})
+
+        self.assertEqual(result["members"], [])
+        self.assertEqual(result["total"], 0)
+        self.assertFalse(result["roster_available"])
+
     def test_delivery_and_invalid_inputs_are_not_staff_venues(self):
         for value in (3, 7, 8, 9, 10, True, "1", None):
             with self.subTest(value=value), self.assertRaises(ValueError):

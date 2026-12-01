@@ -6,6 +6,7 @@ import '../components/ui/ui.css'
 import { bindBackButton } from '../utils/twa'
 import { useModuleScroll } from '../utils/moduleState'
 import { serviceFeeds } from '../utils/modules'
+import { isTenantEntry } from '../utils/tenant'
 import './Membership.css'
 
 export default function Services() {
@@ -20,6 +21,7 @@ export default function Services() {
       {[
         ['movies', '观影', '/movies'],
         ['movies', '短剧', '/short-dramas'],
+        ...(!isTenantEntry() ? [['movies', '成人观影', '/services/adult']] : []),
         ['music', '音乐', '/music'],
         ['location', '酒店', '/hotels'],
         ...serviceFeeds.map(item => [item.icon, item.label, item.path]),

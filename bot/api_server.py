@@ -1193,6 +1193,20 @@ def webhook():
             logger.exception("Failed to load short dramas")
             return jsonify({"error": "短剧加载失败，请稍后重试"}), 503
 
+    if action == "get_adult_videos":
+        import adult_catalog
+        try:
+            query = str(data.get("query") or "").strip()[:50] or None
+            response = jsonify(adult_catalog.catalog(query, data.get("page", 1),
+                                                     category=data.get("category") or None))
+            response.headers["Cache-Control"] = "private, no-store"
+            return response
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        except pymysql.MySQLError:
+            logger.exception("Failed to load adult catalog")
+            return jsonify({"error": "影片目录暂不可用，请稍后重试"}), 503
+
     if action in {"get_movies", "get_movie_series"}:
         try:
             if action == "get_movies":
@@ -1647,6 +1661,8 @@ if __name__ == "__main__":
     from customer_analytics import ensure_tables as ensure_analytics_tables
     ensure_analytics_tables()
     ensure_movie_tables()
+    import adult_catalog
+    adult_catalog.ensure_tables()
     ensure_music_tables()
     announcements.ensure_tables()
     hotels.ensure_tables()

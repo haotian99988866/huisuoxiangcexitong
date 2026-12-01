@@ -18,6 +18,33 @@ from delivery_posts import public_person_media
 media_blueprint = Blueprint("media", __name__)
 
 
+@media_blueprint.get("/adult-cover/<int:message_id>", defaults={"source_id": None}, endpoint="adult_cover_legacy")
+@media_blueprint.get("/adult-cover/<int:source_id>/<int:message_id>", endpoint="adult_cover")
+def adult_cover(message_id, source_id):
+    import adult_catalog
+    import api_server
+
+    if g.tenant is not None:
+        return jsonify({"error": "此租户入口未开放该目录"}), 403
+    try:
+        source_id = adult_catalog.CHANNEL_ID if source_id is None else source_id
+        if not adult_catalog.has_cover(message_id, source_id):
+            return jsonify({"error": "找不到封面"}), 404
+        path = adult_catalog.cover_path(message_id, source_id)
+        if not path.is_file():
+            api_server.logger.error("Adult catalog cover missing for message %s", message_id)
+            return jsonify({"error": "封面暂不可用"}), 503
+        response = send_file(path, mimetype="image/jpeg")
+        response.headers["Cache-Control"] = "private, no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
+    except ValueError:
+        return jsonify({"error": "找不到封面"}), 404
+    except pymysql.MySQLError:
+        api_server.logger.exception("Adult cover lookup failed")
+        return jsonify({"error": "封面暂不可用"}), 503
+
+
 @media_blueprint.get("/photos/<int:photo_id>/image", endpoint="technician_photo_image")
 def technician_photo_image(photo_id):
     import api_server
