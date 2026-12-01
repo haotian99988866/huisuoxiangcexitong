@@ -852,7 +852,7 @@ def monitor_edited_venue_post(message):
         return ContinueHandling()
 
 
-@bot.edited_channel_post_handler(content_types=["photo", "video"])
+@bot.edited_channel_post_handler(content_types=["photo", "video", "audio", "document"])
 def handle_navigation_album_edit(message):
     try:
         post_navigation.capture_album_edit(message)

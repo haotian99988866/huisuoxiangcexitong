@@ -1,9 +1,14 @@
 from datetime import date, datetime
+from concurrent.futures import ThreadPoolExecutor
 import unittest
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
+import uuid
 
+import pymysql
+import attendance_parser
 import massage_channel
+from db import get_conn
 from telebot.apihelper import ApiTelegramException
 
 
@@ -25,12 +30,12 @@ class MassageChannelTests(unittest.TestCase):
     ):
         connection = get_conn.return_value
         cursor = connection.cursor.return_value.__enter__.return_value
-        cursor.fetchone.return_value = {
+        cursor.fetchone.side_effect = [{"acquired": 1}, {
             "id": 15,
             "duty_date": date(2026, 11, 30),
             "duty_shift": "白班",
             "technician_codes": "021",
-        }
+        }]
 
         attendance = massage_channel.record_photo_attendance_code(
             "029", datetime(2026, 11, 30, 12)
@@ -38,7 +43,7 @@ class MassageChannelTests(unittest.TestCase):
 
         self.assertEqual(attendance["codes"], ["021", "029"])
         self.assertEqual(attendance["duty_date"], date(2026, 11, 30))
-        update = cursor.execute.call_args_list[1]
+        update = cursor.execute.call_args_list[2]
         self.assertIn("UPDATE attendance_daily", update.args[0])
         self.assertEqual(update.args[1], ("021,029", datetime(2026, 11, 30, 12), 15))
         connection.commit.assert_called_once()
@@ -54,13 +59,13 @@ class MassageChannelTests(unittest.TestCase):
     ):
         connection = get_conn.return_value
         cursor = connection.cursor.return_value.__enter__.return_value
-        cursor.fetchone.return_value = None
+        cursor.fetchone.side_effect = [{"acquired": 1}, None]
 
         attendance = massage_channel.record_photo_attendance_code(
             "029", datetime(2026, 11, 30, 20)
         )
 
-        insert = cursor.execute.call_args
+        insert = cursor.execute.call_args_list[3]
         self.assertIn("INSERT INTO attendance_daily", insert.args[0])
         self.assertEqual(
             insert.args[1],
@@ -69,9 +74,11 @@ class MassageChannelTests(unittest.TestCase):
         )
         self.assertEqual(attendance["codes"], ["029"])
         self.assertEqual(attendance["duty_date"], date(2026, 11, 30))
-        service_cleanup = cursor.execute.call_args_list[1]
+        service_cleanup = cursor.execute.call_args_list[2]
         self.assertIn("DELETE st", service_cleanup.args[0])
         self.assertEqual(service_cleanup.args[1], (1, date(2026, 11, 30)))
+        self.assertIn("INSERT IGNORE INTO service_item_technicians",
+                      cursor.execute.call_args_list[4].args[0])
         connection.commit.assert_called_once()
 
     @patch.object(massage_channel, "get_conn")
@@ -319,7 +326,7 @@ class MassageChannelTests(unittest.TestCase):
     @patch.object(massage_channel, "get_conn")
     def test_seed_existing_posts_does_not_send(self, get_conn):
         cur = get_conn.return_value.cursor.return_value.__enter__.return_value
-        cur.fetchone.side_effect = [{"id": 6}, {"id": 9}]
+        cur.fetchone.side_effect = [{"Field": "attendance_origin"}, {"id": 6}, {"id": 9}]
 
         massage_channel.seed_existing_posts([
             ("029", 4908), ("002", 4909),
@@ -331,6 +338,112 @@ class MassageChannelTests(unittest.TestCase):
             for query in statements
         ))
         self.assertFalse(hasattr(massage_channel, "send_message"))
+
+
+class MassagePhotoProjectsIntegrationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.root = get_conn()
+        cls.database = "test_massage_" + uuid.uuid4().hex[:16]
+        with cls.root.cursor() as cur:
+            cur.execute(f"CREATE DATABASE `{cls.database}` CHARACTER SET utf8mb4")
+        cls.addClassCleanup(cls.cleanup_database)
+
+        def connect():
+            return pymysql.connect(host=cls.root.host, port=cls.root.port, user=cls.root.user,
+                                   password=cls.root.password, database=cls.database, charset="utf8mb4",
+                                   cursorclass=pymysql.cursors.DictCursor)
+        cls.connect = staticmethod(connect)
+        with connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute("CREATE TABLE attendance_daily (id BIGINT AUTO_INCREMENT PRIMARY KEY,"
+                            " venue_id INT,duty_date DATE,duty_shift VARCHAR(16),technician_codes TEXT,"
+                            " created_at DATETIME,attendance_origin VARCHAR(16) NOT NULL DEFAULT 'text',"
+                            " UNIQUE KEY (venue_id,duty_date,duty_shift))")
+                cur.execute("CREATE TABLE staff_members (id BIGINT PRIMARY KEY,venue_id INT,code VARCHAR(32),"
+                            " active_from DATETIME,ended_at DATETIME,deleted_at DATETIME,blocked BOOLEAN,"
+                            " price_tags_json JSON)")
+                cur.execute("CREATE TABLE staff_slots (venue_id INT,code VARCHAR(32),staff_id BIGINT,"
+                            " PRIMARY KEY (venue_id,code))")
+                cur.execute("CREATE TABLE service_items (id INT PRIMARY KEY,venue_id INT,category VARCHAR(32),"
+                            " category_name VARCHAR(32),name VARCHAR(64),price DECIMAL(10,2),"
+                            " duration VARCHAR(32),sort_order INT)")
+                cur.execute("CREATE TABLE service_item_technicians (service_item_id INT,duty_date DATE,"
+                            " technician_code VARCHAR(32), UNIQUE KEY (service_item_id,duty_date,technician_code))")
+                cur.execute("CREATE TABLE massage_channel_posts (staff_id BIGINT,code VARCHAR(32),"
+                            " msg_id BIGINT,channel_id VARCHAR(32))")
+                cur.execute("INSERT INTO staff_members VALUES"
+                            " (1,1,'029','2020-01-01',NULL,NULL,0,'[\"service:small\"]'),"
+                            " (2,1,'066','2020-01-01',NULL,NULL,0,'[\"service:medium\"]'),"
+                            " (3,1,'077','2020-01-01',NULL,NULL,0,'[\"service:small\"]')")
+                cur.execute("INSERT INTO staff_slots VALUES (1,'029',1),(1,'066',2),(1,'077',3)")
+                cur.execute("INSERT INTO service_items VALUES"
+                            " (1,1,'small','small','item 1',10,'60 min',1),"
+                            " (2,1,'small','small','item 2',20,'60 min',2),"
+                            " (3,1,'medium','medium','item 3',30,'60 min',3)")
+            conn.commit()
+        cls.patcher = patch("massage_channel.get_conn", side_effect=connect)
+        cls.patcher.start()
+        cls.addClassCleanup(cls.patcher.stop)
+
+    @classmethod
+    def cleanup_database(cls):
+        with cls.root.cursor() as cur:
+            cur.execute(f"DROP DATABASE `{cls.database}`")
+        cls.root.close()
+
+    def test_concurrent_photo_roster_uses_profile_categories_and_text_takes_precedence(self):
+        published = datetime(2026, 12, 1, 12)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            list(pool.map(lambda code: massage_channel.record_photo_attendance_code(code, published),
+                          ("029", "066")))
+        with self.connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT attendance_origin,technician_codes FROM attendance_daily")
+                row = cur.fetchone()
+                self.assertEqual(row["attendance_origin"], "photo")
+                self.assertEqual(set(row["technician_codes"].split(",")), {"029", "066"})
+                cur.execute("SELECT service_item_id,technician_code FROM service_item_technicians")
+                self.assertEqual({(r["service_item_id"], r["technician_code"]) for r in cur.fetchall()},
+                                 {(1, "029"), (2, "029"), (3, "066")})
+                cur.execute("UPDATE attendance_daily SET attendance_origin='text'")
+            conn.commit()
+        massage_channel.record_photo_attendance_code("077", published)
+        with self.connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT COUNT(*) AS n FROM service_item_technicians WHERE technician_code='077'")
+                self.assertEqual(cur.fetchone()["n"], 0)
+        with patch("attendance_parser.get_db_connection", side_effect=self.connect):
+            ok, _ = attendance_parser.save_daily_attendance(
+                1, "2026年12月1日 早班出勤\n中项\n029")
+        self.assertTrue(ok)
+        with self.connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT service_item_id,technician_code FROM service_item_technicians")
+                self.assertEqual(cur.fetchall(), [{"service_item_id": 3, "technician_code": "029"}])
+
+    def test_directory_and_default_profile_use_archive_after_daily_mappings_removed(self):
+        with self.connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM service_item_technicians")
+                cur.execute("INSERT INTO staff_members VALUES"
+                            " (4,1,'088','2020-01-01',NULL,NULL,0,NULL)")
+                cur.execute("INSERT INTO massage_channel_posts VALUES"
+                            " (1,'029',100,%s),(2,'066',101,%s),(4,'088',102,%s)",
+                            (massage_channel.CHANNEL_ID,) * 3)
+            conn.commit()
+        rows = massage_channel._directory_data()
+        self.assertEqual({(r["code"], r["category"]) for r in rows},
+                         {("029", "small"), ("066", "medium"), ("088", None)})
+        self.assertEqual([r["name"] for r in massage_channel._staff_services(1)],
+                         ["item 1", "item 2"])
+        self.assertIsNone(massage_channel._staff_services(4)[0]["name"])
+        with self.connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute("INSERT INTO service_item_technicians VALUES (3,'2026-12-01','029')")
+            conn.commit()
+        self.assertEqual([r["name"] for r in massage_channel._staff_services(1, date(2026, 12, 1))],
+                         ["item 3"])
 
 
 if __name__ == "__main__":

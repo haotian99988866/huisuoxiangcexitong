@@ -210,7 +210,8 @@ class NavigationTests(unittest.TestCase):
                 post.content_type = content_type
                 expected = not (
                     chat_id in navigation.NO_AUTO_NAVIGATION_CHANNEL_IDS
-                    or (str(chat_id) == navigation.MINGXI_CHANNEL_ID and content_type == "photo")
+                    or (chat_id in (int(navigation.MINGXI_CHANNEL_ID), navigation.MASSAGE_CHANNEL_ID)
+                        and content_type == "photo")
                 )
                 self.assertEqual(navigation.accepts(post), expected)
             for attr, value in (("is_automatic_forward", True), ("via_bot", object())):
@@ -221,10 +222,14 @@ class NavigationTests(unittest.TestCase):
         post = message(chat=navigation.FEEDBACK_CHANNEL_ID, user=SimpleNamespace(id=1, is_bot=True))
         self.assertFalse(navigation.accepts(post))
 
-    def test_mingxi_photo_albums_do_not_enqueue_navigation(self):
-        for album in (None, "album-1"):
-            self.assertFalse(navigation.accepts(message(chat=int(navigation.MINGXI_CHANNEL_ID), album=album)))
-        self.assertTrue(navigation.accepts(message(chat=-1002324026180, album="album-1")))
+    def test_mingxi_and_massage_photos_do_not_enqueue_navigation(self):
+        for chat in (int(navigation.MINGXI_CHANNEL_ID), navigation.MASSAGE_CHANNEL_ID):
+            for album in (None, "album-1"):
+                self.assertFalse(navigation.accepts(message(chat=chat, album=album)))
+        for content_type in ("text", "video"):
+            post = message(chat=navigation.MASSAGE_CHANNEL_ID)
+            post.content_type = content_type
+            self.assertTrue(navigation.accepts(post))
 
     def test_six_channels_skip_single_posts_albums_and_already_queued_jobs(self):
         channels = {-1002219327758, -1002242032486, -1002242001555,
@@ -325,8 +330,8 @@ class NavigationTests(unittest.TestCase):
         rows = (
             {"chat_id": navigation.ACTIVITY_CHANNEL_ID, "post_key": "message:701",
              "first_message_id": 701, "last_message_id": 701},
-            {"chat_id": navigation.FEEDBACK_CHANNEL_ID, "post_key": "album:grp",
-             "first_message_id": 801, "last_message_id": 802},
+            {"chat_id": navigation.FEEDBACK_CHANNEL_ID, "post_key": "message:801",
+             "first_message_id": 801, "last_message_id": 801},
             {"chat_id": navigation.WELFARE_CHANNEL_ID, "post_key": "message:2001",
              "first_message_id": 2001, "last_message_id": 2001},
             {"chat_id": navigation.VENUE_CHANNEL_ID, "post_key": "message:901",
@@ -346,7 +351,7 @@ class NavigationTests(unittest.TestCase):
             + ([3, 3],) * 3
         )
         for row, expected_message_id, expected_lengths in zip(
-                rows, (701, 802, 2001, 901, 1001, 1401, 1501, 1601), expected_row_lengths):
+                rows, (701, 801, 2001, 901, 1001, 1401, 1501, 1601), expected_row_lengths):
             with patch("post_navigation.update") as update:
                 navigation.deliver(bot, row)
             self.assertEqual(bot.edit_message_reply_markup.call_args.kwargs["message_id"],
@@ -356,6 +361,50 @@ class NavigationTests(unittest.TestCase):
             update.assert_called_once_with(row, "sent", result_id=expected_message_id)
             bot.reset_mock()
         bot.send_message.assert_not_called()
+
+    def test_feedback_album_sends_caption_with_buttons_then_removes_original(self):
+        bot = Mock()
+        bot.send_message.return_value = SimpleNamespace(message_id=803)
+        row = {"chat_id": navigation.FEEDBACK_CHANNEL_ID, "post_key": "album:grp",
+               "first_message_id": 801, "last_message_id": 802,
+               "album_captions": json.dumps({
+                   "801": {"text": "😀介绍", "entities": [{"type": "bold", "offset": 2, "length": 2}]},
+                   "802": {"text": "", "entities": []},
+               })}
+        with patch("post_navigation.update") as update, patch("post_navigation._album_unchanged", return_value=True):
+            navigation.deliver(bot, row)
+        self.assertEqual(bot.send_message.call_args.args, (navigation.FEEDBACK_CHANNEL_ID, "😀介绍"))
+        self.assertEqual(bot.send_message.call_args.kwargs["entities"][0].offset, 2)
+        self.assertEqual(bot.send_message.call_args.kwargs["reply_markup"].to_dict(),
+                         navigation.channel_navigation_keyboard().to_dict())
+        bot.edit_message_reply_markup.assert_not_called()
+        bot.edit_message_caption.assert_called_once_with(
+            "", chat_id=navigation.FEEDBACK_CHANNEL_ID, message_id=801, timeout=20)
+        self.assertEqual(update.call_args.args[1], "sent")
+
+    def test_feedback_album_without_caption_is_skipped(self):
+        bot = Mock()
+        row = {"chat_id": navigation.FEEDBACK_CHANNEL_ID, "post_key": "album:grp",
+               "first_message_id": 801, "last_message_id": 802,
+               "album_captions": json.dumps({"801": {"text": "", "entities": []},
+                                             "802": {"text": "", "entities": []}})}
+        with patch("post_navigation.update") as update:
+            navigation.deliver(bot, row)
+        update.assert_called_once_with(row, "skipped", "Album has no caption")
+        bot.send_message.assert_not_called()
+        bot.edit_message_reply_markup.assert_not_called()
+        bot.edit_message_caption.assert_not_called()
+
+    def test_feedback_album_does_not_remove_caption_if_send_fails(self):
+        bot = Mock()
+        bot.send_message.side_effect = ConnectionError("unknown")
+        row = {"chat_id": navigation.FEEDBACK_CHANNEL_ID, "post_key": "album:grp",
+               "first_message_id": 801, "last_message_id": 802,
+               "album_captions": json.dumps({"801": {"text": "介绍", "entities": []}})}
+        with patch("post_navigation.update") as update, self.assertLogs("post_navigation"):
+            navigation.deliver(bot, row)
+        self.assertEqual(update.call_args.args[1], "uncertain")
+        bot.edit_message_caption.assert_not_called()
 
     def test_album_captions_move_to_button_message_after_confirmed_send(self):
         bot = Mock()
@@ -537,6 +586,24 @@ class NavigationQueueTests(unittest.TestCase):
         self.sql("UPDATE post_navigation_jobs SET status='sending'")
         first.caption = "发送期间修改"
         first.edit_date = 101
+        navigation.capture_album_edit(first)
+        self.assertEqual(self.sql("SELECT caption_changed FROM post_navigation_jobs")[0]["caption_changed"], 1)
+
+    def test_feedback_album_captures_captions_and_edits(self):
+        first = message(ident=801, chat=navigation.FEEDBACK_CHANNEL_ID, album="album1")
+        first.caption = "原说明"
+        navigation.enqueue(first)
+        navigation.enqueue(message(ident=802, chat=navigation.FEEDBACK_CHANNEL_ID, album="album1"))
+        first.caption = "修改后的说明"
+        first.edit_date = 100
+        navigation.capture_album_edit(first)
+        captions = json.loads(self.sql("SELECT album_captions FROM post_navigation_jobs")[0]["album_captions"])
+        self.assertEqual(captions["801"]["text"], "修改后的说明")
+        self.assertEqual(captions["802"]["text"], "")
+        self.sql("UPDATE post_navigation_jobs SET status='sending'")
+        navigation.capture_album_edit(first)
+        self.assertEqual(self.sql("SELECT caption_changed FROM post_navigation_jobs")[0]["caption_changed"], 0)
+        first.caption = ""
         navigation.capture_album_edit(first)
         self.assertEqual(self.sql("SELECT caption_changed FROM post_navigation_jobs")[0]["caption_changed"], 1)
 

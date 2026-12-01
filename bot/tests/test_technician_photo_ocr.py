@@ -10,6 +10,7 @@ from technician_photo_ocr import (
     match_pending_technician_photos,
     recognize_technician_code,
     save_technician_photo,
+    _massage_archive_match,
 )
 
 
@@ -231,6 +232,77 @@ class ClassifyOcrDetectionsTests(unittest.TestCase):
 
         self.assertEqual(result["status"], "pending_review")
         self.assertIsNone(result["technician_code"])
+
+    @patch("technician_photo_ocr.get_conn")
+    def test_massage_archive_match_requires_unique_code_and_matching_image(self, get_conn):
+        cursor = get_conn.return_value.cursor.return_value.__enter__.return_value
+        cursor.fetchall.return_value = [
+            {"id": 1, "code": "029", "image_hash": "0000000000000000"},
+            {"id": 2, "code": "066", "image_hash": "ffffffffffffffff"},
+        ]
+        result = {"status": "pending_review", "candidate_codes": ["29"], "ocr_confidence": 0.99}
+        now = datetime(2026, 12, 1, 12)
+        self.assertEqual(_massage_archive_match(result, "0000000000000001", now), "029")
+        self.assertIsNone(_massage_archive_match(result, "ffffffffffffffff", now))
+        cursor.fetchall.return_value.append(
+            {"id": 3, "code": "29", "image_hash": "0000000000000000"})
+        self.assertIsNone(_massage_archive_match(result, "0000000000000001", now))
+
+    @patch("technician_photo_ocr.get_conn")
+    def test_massage_archive_match_rejects_multiple_numbers_or_low_confidence(self, get_conn):
+        now = datetime(2026, 12, 1, 12)
+        for result in (
+            {"status": "pending_review", "candidate_codes": ["29", "66"], "ocr_confidence": 0.99},
+            {"status": "pending_review", "candidate_codes": ["29"], "ocr_confidence": 0.69},
+        ):
+            self.assertIsNone(_massage_archive_match(result, "0000000000000000", now))
+        get_conn.assert_not_called()
+
+    def test_massage_photo_only_shift_can_match_another_archived_photo(self):
+        attendance_conn = MagicMock()
+        attendance_conn.cursor.return_value.fetchone.return_value = {
+            "duty_date": date(2026, 12, 1), "technician_codes": "021",
+            "attendance_origin": "photo",
+        }
+        save_conn = MagicMock()
+        with patch("technician_photo_ocr.get_conn", side_effect=[attendance_conn, save_conn]), \
+                patch("technician_photo_ocr.compute_hash", return_value="0000000000000000"), \
+                patch("technician_photo_ocr._massage_archive_match", return_value="029"):
+            result = save_technician_photo(
+                1, "channel", 123, "file", b"image", date(2026, 12, 1),
+                published_at=datetime(2026, 12, 1, 12), detections=[(None, "29", 0.95)])
+        self.assertEqual((result["status"], result["technician_code"]), ("matched", "029"))
+
+    def test_massage_text_shift_does_not_use_archive_fallback(self):
+        attendance_conn = MagicMock()
+        attendance_conn.cursor.return_value.fetchone.return_value = {
+            "duty_date": date(2026, 12, 1), "technician_codes": "021",
+            "attendance_origin": "text",
+        }
+        save_conn = MagicMock()
+        with patch("technician_photo_ocr.get_conn", side_effect=[attendance_conn, save_conn]), \
+                patch("technician_photo_ocr.compute_hash", return_value="0000000000000000"), \
+                patch("technician_photo_ocr._massage_archive_match") as archive_match:
+            result = save_technician_photo(
+                1, "channel", 123, "file", b"image", date(2026, 12, 1),
+                published_at=datetime(2026, 12, 1, 12), detections=[(None, "29", 0.95)])
+        archive_match.assert_not_called()
+        self.assertEqual(result["status"], "pending_review")
+
+    def test_photo_only_roster_does_not_bypass_image_check(self):
+        attendance_conn = MagicMock()
+        attendance_conn.cursor.return_value.fetchone.return_value = {
+            "duty_date": date(2026, 12, 1), "technician_codes": "029",
+            "attendance_origin": "photo",
+        }
+        save_conn = MagicMock()
+        with patch("technician_photo_ocr.get_conn", side_effect=[attendance_conn, save_conn]), \
+                patch("technician_photo_ocr.compute_hash", return_value="0000000000000000"), \
+                patch("technician_photo_ocr._massage_archive_match", return_value=None):
+            result = save_technician_photo(
+                1, "channel", 123, "file", b"image", date(2026, 12, 1),
+                published_at=datetime(2026, 12, 1, 12), detections=[(None, "29", 0.95)])
+        self.assertEqual(result["status"], "pending_review")
 
     def test_caption_labeled_code_is_saved_as_attendance_for_its_shift(self):
         attendance_conn = MagicMock()

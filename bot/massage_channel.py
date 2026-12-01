@@ -67,6 +67,12 @@ def ensure_tables():
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
                 """
             )
+            cur.execute("SHOW COLUMNS FROM attendance_daily LIKE 'attendance_origin'")
+            if not cur.fetchone():
+                cur.execute(
+                    "ALTER TABLE attendance_daily ADD COLUMN attendance_origin "
+                    "VARCHAR(16) NOT NULL DEFAULT 'text'"
+                )
             cur.execute(
                 """
                 INSERT INTO massage_channel_state(channel_id,state_key,msg_id)
@@ -210,11 +216,16 @@ def record_photo_attendance_code(code, published_at):
 
     shift_start, shift_end, shift = current_shift_window(published_at)
     conn = get_conn()
+    locked = False
     try:
         with conn.cursor() as cur:
+            cur.execute("SELECT GET_LOCK(%s,15) AS acquired", ("massage_photo_attendance",))
+            locked = bool(cur.fetchone()["acquired"])
+            if not locked:
+                raise RuntimeError("Massage photo attendance lock unavailable")
             cur.execute(
                 """
-                SELECT id,duty_date,duty_shift,technician_codes
+                SELECT id,duty_date,duty_shift,technician_codes,attendance_origin
                 FROM attendance_daily
                 WHERE venue_id=%s AND created_at >= %s AND created_at < %s
                 ORDER BY created_at DESC,id DESC
@@ -246,9 +257,11 @@ def record_photo_attendance_code(code, published_at):
                     )
                 duty_date = attendance["duty_date"]
                 duty_shift = attendance["duty_shift"]
+                photo_only = attendance.get("attendance_origin") == "photo"
             else:
                 duty_date = shift_start.date()
                 duty_shift = shift
+                photo_only = True
                 cur.execute(
                     """
                     DELETE st
@@ -261,8 +274,8 @@ def record_photo_attendance_code(code, published_at):
                 cur.execute(
                     """
                     INSERT INTO attendance_daily
-                        (venue_id,duty_date,duty_shift,technician_codes,created_at)
-                    VALUES (%s,%s,%s,%s,%s)
+                        (venue_id,duty_date,duty_shift,technician_codes,created_at,attendance_origin)
+                    VALUES (%s,%s,%s,%s,%s,'photo')
                     ON DUPLICATE KEY UPDATE
                         technician_codes=IF(
                             FIND_IN_SET(%s,technician_codes)>0,
@@ -281,13 +294,37 @@ def record_photo_attendance_code(code, published_at):
                         code,
                     ),
                 )
+            if photo_only:
+                cur.execute(
+                    """
+                    INSERT IGNORE INTO service_item_technicians
+                        (service_item_id,duty_date,technician_code)
+                    SELECT si.id,%s,m.code
+                    FROM staff_slots slot
+                    JOIN staff_members m ON m.id=slot.staff_id
+                    JOIN service_items si ON si.venue_id=m.venue_id
+                    WHERE slot.venue_id=%s AND slot.code=%s
+                      AND m.venue_id=%s AND m.code=slot.code
+                      AND m.active_from<=%s AND m.ended_at IS NULL
+                      AND m.deleted_at IS NULL AND m.blocked=0
+                      AND JSON_CONTAINS(m.price_tags_json,
+                                        JSON_QUOTE(CONCAT('service:',si.category)))
+                    """,
+                    (duty_date, VENUE_ID, code, VENUE_ID, published_at),
+                )
         conn.commit()
         return {
             "duty_date": duty_date,
             "duty_shift": duty_shift,
             "codes": codes if attendance else [code],
         }
+    except (pymysql.MySQLError, RuntimeError):
+        conn.rollback()
+        raise
     finally:
+        if locked:
+            with conn.cursor() as cur:
+                cur.execute("SELECT RELEASE_LOCK(%s)", ("massage_photo_attendance",))
         conn.close()
 
 
@@ -348,6 +385,21 @@ def _staff_services(staff_id, duty_date=None):
     conn = get_conn()
     try:
         with conn.cursor() as cur:
+            if duty_date is None:
+                cur.execute(
+                    """
+                    SELECT m.code,si.category,si.category_name,si.name,
+                           si.price,si.duration
+                    FROM staff_members m
+                    LEFT JOIN service_items si ON si.venue_id=m.venue_id
+                      AND JSON_CONTAINS(m.price_tags_json,
+                                        JSON_QUOTE(CONCAT('service:',si.category)))
+                    WHERE m.id=%s AND m.venue_id=%s
+                    ORDER BY si.sort_order,si.id
+                    """,
+                    (staff_id, VENUE_ID),
+                )
+                return cur.fetchall()
             cur.execute(
                 """
                 SELECT m.code,si.category,si.category_name,si.name,
@@ -355,17 +407,10 @@ def _staff_services(staff_id, duty_date=None):
                 FROM staff_members m
                 LEFT JOIN service_item_technicians st
                   ON st.technician_code=m.code
-                 AND st.duty_date=COALESCE(
-                     %s,
-                     (SELECT MAX(st2.duty_date)
-                      FROM service_item_technicians st2
-                      JOIN service_items si2 ON si2.id=st2.service_item_id
-                      WHERE si2.venue_id=1
-                        AND st2.technician_code=m.code)
-                 )
+                 AND st.duty_date=%s
                 LEFT JOIN service_items si ON si.id=st.service_item_id
                  AND si.venue_id=1
-                WHERE m.id=%s
+                WHERE m.id=%s AND m.venue_id=1
                 ORDER BY si.sort_order,si.id
                 """,
                 (duty_date, staff_id),
@@ -438,17 +483,10 @@ def _directory_data():
                        si.category_name,si.name
                 FROM massage_channel_posts p
                 JOIN staff_members m ON m.id=p.staff_id
-                LEFT JOIN service_item_technicians st
-                  ON st.technician_code=p.code
-                 AND st.duty_date=(
-                     SELECT MAX(st2.duty_date)
-                     FROM service_item_technicians st2
-                     JOIN service_items si2 ON si2.id=st2.service_item_id
-                     WHERE si2.venue_id=1 AND st2.technician_code=p.code
-                 )
-                LEFT JOIN service_items si ON si.id=st.service_item_id
-                 AND si.venue_id=1
-                WHERE p.channel_id=%s AND m.ended_at IS NULL
+                LEFT JOIN service_items si ON si.venue_id=m.venue_id
+                  AND JSON_CONTAINS(m.price_tags_json,
+                                    JSON_QUOTE(CONCAT('service:',si.category)))
+                WHERE p.channel_id=%s AND m.venue_id=1 AND m.ended_at IS NULL
                   AND m.deleted_at IS NULL AND m.blocked=0
                 ORDER BY
                     FIELD(si.category,'small','medium','high','tcm','pedicure'),
@@ -500,7 +538,7 @@ def directory_text():
             ))
     lines += [
         "",
-        "照片/视频由频道媒体消息维护；服务项目由当班初稿确认。",
+        "照片/视频由频道媒体消息维护；服务项目以人员档案和当前价目为准。",
         "实际出勤以当班正式公告为准。",
     ]
     return "\n".join(lines)

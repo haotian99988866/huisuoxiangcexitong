@@ -19,6 +19,7 @@ GROUP_ID = -1002165469154
 NEWS_CHANNEL_ID = -1002402734271
 ACTIVITY_CHANNEL_ID = -1002404607810
 FEEDBACK_CHANNEL_ID = -1002371925352
+MASSAGE_CHANNEL_ID = -1002324026180
 VENUE_CHANNEL_ID = -1002181104032
 DELIVERY_CHANNEL_ID = -1002239371429
 WELFARE_CHANNEL_ID = -1003911112320
@@ -217,7 +218,8 @@ def accepts(message):
     auto_navigation_channel = message.chat.id in AUTO_NAVIGATION_CHANNEL_IDS
     if not auto_navigation_channel and message.chat.id not in (CHANNEL_ID, GROUP_ID):
         return False
-    if str(message.chat.id) == MINGXI_CHANNEL_ID and message.content_type == "photo":
+    if (message.content_type == "photo"
+            and message.chat.id in (int(MINGXI_CHANNEL_ID), MASSAGE_CHANNEL_ID)):
         return False
     content_types = CHANNEL_POST_CONTENT_TYPES if auto_navigation_channel else ("text", "photo", "video")
     if message.content_type not in content_types:
@@ -287,7 +289,7 @@ def enqueue(message):
                 " last_message_id=GREATEST(last_message_id,VALUES(last_message_id))",
                 (message.chat.id, key, message.message_id, message.message_id, delay),
             )
-            if album and message.chat.id == CHANNEL_ID:
+            if album and message.chat.id in (CHANNEL_ID, FEEDBACK_CHANNEL_ID):
                 _capture_album_caption(cur, message, key)
         conn.commit()
     finally:
@@ -302,7 +304,11 @@ def _capture_album_caption(cur, message, key):
         return
     caption = message.caption or ""
     if row["status"] == "sending":
-        if caption:
+        captions = json.loads(row["album_captions"]) if row["album_captions"] else {}
+        previous = captions.get(str(message.message_id))
+        entities = [entity.to_dict() for entity in (getattr(message, "caption_entities", None) or [])]
+        changed = not previous or previous["text"] != caption or previous["entities"] != entities
+        if (message.chat.id == FEEDBACK_CHANNEL_ID and changed) or (message.chat.id == CHANNEL_ID and caption):
             cur.execute("UPDATE post_navigation_jobs SET caption_changed=TRUE"
                         " WHERE chat_id=%s AND post_key=%s", (message.chat.id, key))
         return
@@ -325,7 +331,7 @@ def _capture_album_caption(cur, message, key):
 
 def capture_album_edit(message):
     album = getattr(message, "media_group_id", None)
-    if message.chat.id != CHANNEL_ID or not album:
+    if message.chat.id not in (CHANNEL_ID, FEEDBACK_CHANNEL_ID) or not album:
         return
     conn = get_conn()
     try:
@@ -433,7 +439,8 @@ def deliver(bot, row):
     if row["chat_id"] == GROUP_ID or companion:
         options["reply_parameters"] = types.ReplyParameters(
             message_id=row["first_message_id"], allow_sending_without_reply=False)
-    album = row["chat_id"] == CHANNEL_ID and row["post_key"].startswith("album:")
+    album = (row["chat_id"] in (CHANNEL_ID, FEEDBACK_CHANNEL_ID)
+             and row["post_key"].startswith("album:"))
     captions = None
     text = NEWS_TEXT if news else NAVIGATION_TEXT
     if album:
@@ -447,6 +454,9 @@ def deliver(bot, row):
             return 1
         captions = json.loads(row["album_captions"]) if isinstance(row["album_captions"], str) else row["album_captions"]
         caption_text, entities = _album_text(captions)
+        if row["chat_id"] == FEEDBACK_CHANNEL_ID and not caption_text.strip():
+            update(row, "skipped", "Album has no caption")
+            return 1
         if caption_text:
             if len(caption_text.encode("utf-16-le")) // 2 > 4096:
                 update(row, "failed", "Album captions exceed Telegram text limit")
@@ -455,7 +465,7 @@ def deliver(bot, row):
             text = caption_text
             options["entities"] = entities
     try:
-        if (auto_navigation_channel
+        if ((auto_navigation_channel and not album)
                 or (row["chat_id"] == CHANNEL_ID and row["post_key"].startswith("message:"))
                 or (news and not companion)):
             sent = bot.edit_message_reply_markup(chat_id=row["chat_id"],

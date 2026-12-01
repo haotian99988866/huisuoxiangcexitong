@@ -147,7 +147,8 @@ class MassageShiftCleanupTests(unittest.TestCase):
 
     def test_rollover_keeps_current_attendance_and_queues_previous_photos(self):
         self.sql(
-            """INSERT INTO attendance_daily VALUES
+            """INSERT INTO attendance_daily
+                (id,venue_id,duty_date,duty_shift,technician_codes,created_at) VALUES
                 (1,1,'2026-11-29','晚班','101','2026-11-29 18:05:00'),
                 (2,1,'2026-11-30','白班','202','2026-11-30 06:05:00')"""
         )

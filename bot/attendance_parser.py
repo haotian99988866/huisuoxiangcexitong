@@ -355,10 +355,11 @@ def save_daily_attendance(venue_id: int, text: str):
         cur = conn.cursor()
         cur.execute(
             """
-            INSERT INTO attendance_daily (venue_id, duty_date, duty_shift, technician_codes)
-            VALUES (%s, %s, %s, %s)
+            INSERT INTO attendance_daily (venue_id, duty_date, duty_shift, technician_codes, attendance_origin)
+            VALUES (%s, %s, %s, %s, 'text')
             ON DUPLICATE KEY UPDATE
                 technician_codes = VALUES(technician_codes),
+                attendance_origin = 'text',
                 created_at = CURRENT_TIMESTAMP
             """,
             (

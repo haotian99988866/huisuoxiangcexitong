@@ -11,7 +11,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 from rapidocr import RapidOCR
 
 from db import get_conn
-from image_hash import compute_hash
+from image_hash import compute_hash, distance, SAME_IMAGE_DISTANCE
 from duty_shift import SHIFT_VENUE_IDS, current_shift_window
 
 logger = logging.getLogger(__name__)
@@ -346,6 +346,41 @@ def recognize_technician_code(image_bytes, roster_codes, venue_id=None):
     return classify_ocr_detections(detections, roster_codes, venue_id)
 
 
+def _massage_archive_match(recognition, image_hash, published_at):
+    candidates = recognition["candidate_codes"]
+    if (recognition["status"] != "pending_review" or len(candidates) != 1
+            or not image_hash or recognition["ocr_confidence"] is None
+            or recognition["ocr_confidence"] < MIN_OCR_CONFIDENCE):
+        return None
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT m.id,m.code,p.image_hash
+                FROM staff_members m
+                JOIN staff_slots slot ON slot.staff_id=m.id
+                    AND slot.venue_id=m.venue_id AND slot.code=m.code
+                LEFT JOIN staff_photos p ON p.staff_id=m.id AND p.image_hash IS NOT NULL
+                WHERE m.venue_id=1 AND m.active_from<=%s
+                  AND m.ended_at IS NULL AND m.deleted_at IS NULL AND m.blocked=0
+                """,
+                (published_at,),
+            )
+            rows = cur.fetchall()
+    finally:
+        conn.close()
+    numeric = _normalize_code(candidates[0])
+    matching_codes = {row["id"]: row["code"] for row in rows
+                      if re.fullmatch(r"\d{2,3}", row["code"])
+                      and _normalize_code(row["code"]) == numeric}
+    matching_images = {row["id"] for row in rows if row["image_hash"]
+                       and distance(image_hash, row["image_hash"]) <= SAME_IMAGE_DISTANCE}
+    if len(matching_codes) == 1 and matching_images == set(matching_codes):
+        return next(iter(matching_codes.values()))
+    return None
+
+
 def save_technician_photo(
     venue_id: int,
     channel_id: str,
@@ -367,7 +402,7 @@ def save_technician_photo(
             shift_start, shift_end, _ = current_shift_window(published_at)
             cur.execute(
                 """
-                SELECT duty_date, technician_codes
+                SELECT duty_date, technician_codes, attendance_origin
                 FROM attendance_daily
                 WHERE venue_id = %s AND created_at >= %s AND created_at < %s
                 ORDER BY created_at DESC, id DESC
@@ -400,11 +435,12 @@ def save_technician_photo(
     )
     if attendance:
         duty_date = attendance["duty_date"]
-        roster_codes = [
-            code.strip()
-            for code in (attendance["technician_codes"] or "").split(",")
-            if code.strip()
-        ]
+        if venue_id != 1 or attendance.get("attendance_origin") != "photo":
+            roster_codes = [
+                code.strip()
+                for code in (attendance["technician_codes"] or "").split(",")
+                if code.strip()
+            ]
 
     recognition = (
         classify_ocr_detections(detections, roster_codes, venue_id)
@@ -453,6 +489,11 @@ def save_technician_photo(
                 "status": "pending_review",
             }
     image_hash = compute_hash(image_bytes)
+    if (venue_id == 1 and not labeled_code
+            and (not attendance or attendance.get("attendance_origin") == "photo")):
+        archive_code = _massage_archive_match(recognition, image_hash, published_at)
+        if archive_code:
+            recognition = {**recognition, "technician_code": archive_code, "status": "matched"}
 
     # 无候选工号的待核对图多为广告/风景，不入库，减轻人工核对负担
     if (
