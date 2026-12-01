@@ -17,6 +17,7 @@ from telethon import Button, errors, types
 from channel_sync_clean import clean_text, is_advertisement
 from movies import (MOVIE_CHANNEL_USERNAME, DRAMA_CHANNEL_USERNAME, DRAMA_CHANNEL_ID,
                     ensure_tables, parse_caption, save_movie)
+from movie_navigation import movie_buttons
 from operations_health import ensure_health_table, record_worker_failure, record_worker_heartbeat
 from welcome import BOT_URL, CONTACT_URL
 
@@ -457,12 +458,11 @@ async def process_job(user, bot, source, target, store, job, other_stores=()):
                 raise ValueError("Owned video unavailable or no longer eligible; channel copy retained")
             if index == 0 and not getattr(message, "fwd_from", None):
                 try:
-                    await bot.edit_message(
-                        target_peer, message.id,
-                        buttons=[[
-                            Button.url("🤖 进入机器人", BOT_URL),
-                            Button.url("💬 联系昊天", CONTACT_URL),
-                        ]])
+                    buttons = ([[
+                        Button.url("🤖 进入机器人", BOT_URL),
+                        Button.url("💬 联系昊天", CONTACT_URL),
+                    ]] if store.source.short_drama else movie_buttons())
+                    await bot.edit_message(target_peer, message.id, buttons=buttons)
                 except errors.MessageNotModifiedError:
                     pass
             saved = await asyncio.to_thread(

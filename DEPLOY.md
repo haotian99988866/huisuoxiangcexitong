@@ -452,7 +452,20 @@ bot\venv\Scripts\python.exe bot\movie_ingest.py status --source xmdm888
 
 为补偿源消息发布后补视频／补标题导致的漏收，每个已启用来源每5分钟额外复查最近50条可访问消息（重启保留复查时间）。符合原收录规则且从未建任务的消息补入实时队列；明确 `skipped` 且无发布结果／文档领取记录的任务可重新排队。已发送、处理中、结果不明和失败待核查任务不重置，历史／实时游标不倒退，仍通过既有跨来源文档去重、目标频道盘点和限流等待处理，不直接重复发布。窗口外旧帖不会自动全量回扫，需单独核对补录；失败扫描不推进复查时间。
 
-历史起点为 `https://t.me/luolimeimei/2377`（包含第 2377 条），从此处扫描至历史末尾并继续跟进新消息，只收可识别影视标题的视频；广告/推广标签、招商博彩宣传、无影视名称和分类的宣传视频不收录。标题与分类规则不能保证识别所有伪装广告，应巡检。可使用 `python movie_ingest.py disable --start-message 2377` 持久更改起点并重置历史游标；起点之前的未发送任务排除，已发布旧帖和索引不删除。新副本收录时补上同现有代发功能一致的单行两个按钮「🤖 进入机器人」「💬 联系昊天」，链接复用 `welcome.py` 的 `BOT_URL` / `CONTACT_URL`，不在说明后增加推广正文。机器人需目标频道编辑消息权限；失败保留副本、重试补按钮不重新发布。旧原生转发帖保持不动。
+历史起点为 `https://t.me/luolimeimei/2377`（包含第 2377 条），从此处扫描至历史末尾并继续跟进新消息，只收可识别影视标题的视频；广告/推广标签、招商博彩宣传、无影视名称和分类的宣传视频不收录。标题与分类规则不能保证识别所有伪装广告，应巡检。可使用 `python movie_ingest.py disable --start-message 2377` 持久更改起点并重置历史游标；起点之前的未发送任务排除，已发布旧帖和索引不删除。电影频道新副本收录时保留原说明，附加三行按钮「外送／福利专区／会所」「🎬 影视目录」「昊天机器人助理／联系昊天」，影视目录直达小程序观影页；短剧频道继续使用原有两个按钮。机器人需目标频道编辑消息权限；失败保留副本、重试补按钮不重新发布。旧原生转发帖保持不动。
+
+电影频道历史视频按钮由 `bot/movie_navigation_backfill.py` 按 `movie_videos` 中电影频道的消息编号补充，不重发视频、不修改说明；当前用户计划任务 `HuisuoMovieNavigationBackfill` 每分钟运行，每次至多修改一条。若约两万条均需修改，至少需约两周持续在线；停机或用户未登录期间不运行。每6小时补扫索引中新消息，已完成的不重复编辑；采用独立持久队列，等待现有影视收录的限流截止时间，并按 Telegram 的 FloodWait 持久等待。原生转发、相册、失效视频及不认识的自定义按钮跳过，不覆盖；无编辑权限、失败或结果不明的记录保留人工核查，不自动盲目重试。进度及异常在 MySQL 表 `movie_navigation_jobs`、`movie_navigation_policy` 和 `%LOCALAPPDATA%\Huisuo\logs\movie-navigation-backfill.log`，两表须随数据库备份。禁用或启用计划任务可暂停或恢复；不得重置未核查的任务。前述纪录片频道目录试点已取消置顶并删除3条试点消息，原视频未删除。新视频按钮代码需重启共享频道同步器生效，不需重启 API 或主机器人。
+
+计划任务按当前登录用户注册，重复期10年；迁机或任务丢失时，在项目根目录的 PowerShell 中重建（已有同名任务时先核对，不覆盖）：
+
+```powershell
+if (Get-ScheduledTask -TaskName 'HuisuoMovieNavigationBackfill' -ErrorAction SilentlyContinue) { throw '同名任务已存在' }
+$action = New-ScheduledTaskAction -Execute "$PWD\bot\venv\Scripts\pythonw.exe" -Argument "`"$PWD\bot\movie_navigation_backfill.py`"" -WorkingDirectory "$PWD\bot"
+$trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1) -RepetitionDuration (New-TimeSpan -Days 3650)
+$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 2) -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+$principal = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Limited
+Register-ScheduledTask -TaskName 'HuisuoMovieNavigationBackfill' -Action $action -Trigger $trigger -Settings $settings -Principal $principal
+```
 
 来源为用户确认授权的 `@luolimeimei`（频道 ID `1345733873`）、`@yfqh06`（`1305510420`）及 `@meizhaoxiezhen`（`2118669215`），目标为自有 `@haotianyingyuan`（频道 ID `3920194464`）；不包含先前提及的 `@dydsjdm`。原来源保留 2377 起点，两个新增来源从消息 1 扫描全部可访问历史并持续跟进新视频。仅收有可识别影视标题的普通视频，跳过广告、圆形视频、动画及禁止转发的内容，不下载或重新上传视频文件。同组多段视频中无说明的分段，仅从消息编号前后 9 条内、相同 Telegram 相册组且通过影视资格检查的视频继承标题，不借用其他帖子的标题；仍无法识别的无标题视频跳过。
 

@@ -221,6 +221,9 @@ class ShortDramaIngestionTests(unittest.IsolatedAsyncioTestCase):
         with patch("movie_ingest.save_movie", return_value=True) as save:
             await process_job(self.user, self.bot, self.source, self.target, self.store, self.store.pending())
         self.assertEqual(save.call_args.args[:2], (movies.DRAMA_CHANNEL_ID, 88))
+        buttons = self.bot.edit_message.call_args.kwargs["buttons"]
+        self.assertEqual([[button.text for button in row] for row in buttons],
+                         [["🤖 进入机器人", "💬 联系昊天"]])
         self.assertIsNone(self.store.pending())
         self.user.send_file.assert_awaited_once()
 

@@ -73,13 +73,13 @@ class MovieIngestTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.progress()["history"], 2379)
 
     async def test_buttons_match_publisher_and_old_forwarded_posts_unchanged(self):
-        from welcome import BOT_URL, CONTACT_URL
+        from movie_navigation import MOVIE_BUTTON_ROWS
         await self.process(self.job())
         with patch("movie_ingest.save_movie", return_value=True):
             await self.process(self.store.pending())
-        buttons = self.bot.edit_message.call_args.kwargs["buttons"][0]
-        self.assertEqual([(b.text, b.type.url) for b in buttons],
-                         [("🤖 进入机器人", BOT_URL), ("💬 联系昊天", CONTACT_URL)])
+        buttons = self.bot.edit_message.call_args.kwargs["buttons"]
+        self.assertEqual([[(b.text, b.type.url) for b in row] for row in buttons],
+                         [[(text, url) for text, url, _ in row] for row in MOVIE_BUTTON_ROWS])
         self.store.enqueue(11, True)
         self.store.update(self.row(11), "forwarded", result_id=102)
         old = message(102)
