@@ -635,6 +635,18 @@ async def run(mode, directory, news_only=False):
                     logger.exception("Adult collector stopped; retrying in 30 seconds")
                     await asyncio.sleep(30)
 
+        async def monitor_long_albums():
+            from long_album_ingest import worker as album_worker
+            while True:
+                try:
+                    await album_worker(directory)
+                except RuntimeError:
+                    logger.exception("Long-album collector unavailable; retrying in 60 seconds")
+                    await asyncio.sleep(60)
+                except (OSError, ValueError, sqlite3.Error):
+                    logger.exception("Long-album collector stopped; retrying in 30 seconds")
+                    await asyncio.sleep(30)
+
         logger.info("READY: news sources=%s -> @haotiancm99988866; news_only=%s",
                     ",".join(name for name, _ in NEWS_SOURCES), news_only)
         async with asyncio.TaskGroup() as tasks:
@@ -647,6 +659,7 @@ async def run(mode, directory, news_only=False):
                 tasks.create_task(playback_worker())
                 tasks.create_task(monitor_services())
                 tasks.create_task(monitor_adult())
+                tasks.create_task(monitor_long_albums())
             tasks.create_task(worker(user, bot, sources, target, store, directory))
             tasks.create_task(announcement_worker(bot, target, store))
             for source in sources:
