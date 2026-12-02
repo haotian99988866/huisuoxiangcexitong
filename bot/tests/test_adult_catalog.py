@@ -30,7 +30,7 @@ class AdultCatalogTests(unittest.TestCase):
         self.assertEqual(result["items"][0]["url"], "https://t.me/rhgqTg/12")
         self.assertEqual(result["items"][0]["cover"], f"adult-cover/{adult_catalog.CHANNEL_ID}/12")
         self.assertEqual(result["items"][0]["id"], f"{adult_catalog.CHANNEL_ID}:12")
-        self.assertEqual(len(result["categories"]), 9)
+        self.assertEqual(len(result["categories"]), 8)
         self.assertTrue(result["has_more"])
         self.assertEqual(cur.execute.call_args.args[1][-2:], [24, 0])
 
@@ -55,7 +55,21 @@ class AdultCatalogTests(unittest.TestCase):
             connect.reset_mock()
             with self.assertRaises(ValueError):
                 adult_catalog.catalog(category="999")
+            with self.assertRaises(ValueError):
+                adult_catalog.catalog(category="4474230570")
             connect.assert_not_called()
+
+    def test_removed_model_source_is_excluded_from_all_and_cover(self):
+        conn = MagicMock()
+        cur = conn.cursor.return_value.__enter__.return_value
+        cur.fetchone.return_value = {"n": 0}
+        cur.fetchall.return_value = []
+        with patch.object(adult_catalog, "get_conn", return_value=conn):
+            result = adult_catalog.catalog()
+        self.assertNotIn("4474230570", {item["id"] for item in result["categories"]})
+        self.assertIn("source_id<>4474230570", cur.execute.call_args.args[0])
+        with self.assertRaises(ValueError):
+            adult_catalog.has_cover(12, 4474230570)
 
     def test_same_message_id_in_different_sources_has_distinct_links(self):
         conn = MagicMock()

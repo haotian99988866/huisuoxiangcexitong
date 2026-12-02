@@ -20,8 +20,8 @@ TARGET_ID = 3850586724
 TARGET_USERNAME = "omgqTg"
 SCAN_LIMIT = 50
 MIN_DURATION = 20 * 60
-REQUEST_INTERVAL = 30
-FLOOD_EXTRA = 120
+TURN_INTERVAL = 10
+FLOOD_EXTRA = 1
 
 
 @dataclass(frozen=True)
@@ -32,6 +32,8 @@ class AlbumSource:
     target_username: str
     state_file: str
     deduplicate: bool = True
+    min_duration: int | None = MIN_DURATION
+    include_single: bool = False
 
 
 ORIGINAL_SOURCE = AlbumSource(SOURCE_ID, SOURCE_USERNAME, TARGET_ID, TARGET_USERNAME,
@@ -39,10 +41,14 @@ ORIGINAL_SOURCE = AlbumSource(SOURCE_ID, SOURCE_USERNAME, TARGET_ID, TARGET_USER
 AV688_SOURCE = AlbumSource(1488881373, "AV688", 4345293784, "rhgqTg",
                            "long-album-ingest-1488881373.sqlite3", deduplicate=False)
 VIDEOS_HD_SOURCE = AlbumSource(4312946859, "videosHD0", 4348598329, "gcsjht",
-                               "long-album-ingest-4312946859.sqlite3", deduplicate=False)
+                               "long-album-ingest-4312946859.sqlite3",
+                               deduplicate=False, include_single=True)
 ORZMD_SOURCE = AlbumSource(2196058387, "orzmd", 4314063033, "gcceTg",
                            "long-album-ingest-2196058387.sqlite3", deduplicate=False)
-SOURCES = (ORIGINAL_SOURCE, AV688_SOURCE, VIDEOS_HD_SOURCE, ORZMD_SOURCE)
+MMB520A_SOURCE = AlbumSource(1741998364, "mmb520a", 4474230570, "jpmtTG",
+                            "long-album-ingest-1741998364.sqlite3",
+                            deduplicate=False, min_duration=None, include_single=True)
+SOURCES = (ORIGINAL_SOURCE, AV688_SOURCE, VIDEOS_HD_SOURCE, ORZMD_SOURCE, MMB520A_SOURCE)
 
 
 class SourceValidationError(ValueError):
@@ -60,6 +66,7 @@ class SharedRateLimiter:
                 self.connection.execute("UPDATE policy SET not_before=MAX(not_before,?) WHERE id=1",
                                         (deadline,))
         self.lock = asyncio.Lock()
+        self.turn_lock = asyncio.Lock()
 
     def deadline(self):
         return self.connection.execute("SELECT not_before FROM policy WHERE id=1").fetchone()[0]
@@ -73,12 +80,20 @@ class SharedRateLimiter:
         async with self.lock:
             while self.deadline() > time.time():
                 await asyncio.sleep(min(30, self.deadline() - time.time()))
-            self.postpone(REQUEST_INTERVAL)
             try:
                 return await operation()
             except errors.FloodWaitError as error:
                 self.postpone(error.seconds + FLOOD_EXTRA)
                 raise
+
+    async def run_turn(self, operation):
+        async with self.turn_lock:
+            while self.deadline() > time.time():
+                await asyncio.sleep(min(30, self.deadline() - time.time()))
+            try:
+                return await operation()
+            finally:
+                self.postpone(TURN_INTERVAL)
 
     def close(self):
         self.connection.close()
@@ -128,8 +143,6 @@ class AlbumStore(AdultStore):
         except errors.FloodWaitError as error:
             self.postpone(error.seconds + FLOOD_EXTRA)
             raise
-        finally:
-            self.postpone(REQUEST_INTERVAL)
 
     def postpone(self, seconds):
         if self.limiter:
@@ -180,6 +193,14 @@ def video_documents(messages):
     ]
 
 
+def is_candidate(messages, config):
+    if config.min_duration is None:
+        return (any(isinstance(message.media, types.MessageMediaPhoto) for message in messages)
+                or bool(video_documents(messages)))
+    return any(attribute.duration is None or attribute.duration > config.min_duration
+               for _, attribute in video_documents(messages))
+
+
 async def scan_target(client, target, store):
     if not store.config.deduplicate:
         return True
@@ -227,15 +248,15 @@ async def scan_source(client, source, store, *, historical):
             break
         if time.time() - max(message.date.timestamp() for message in group) < 30:
             return
-        if group[0].grouped_id:
-            same_group = [message for message in messages
-                          if message.grouped_id == group[0].grouped_id]
-            videos = video_documents(same_group)
-            candidate = any(attribute.duration is None or attribute.duration > MIN_DURATION
-                            for _, attribute in videos)
+        if group[0].grouped_id or store.config.include_single:
+            same_group = ([message for message in messages
+                           if message.grouped_id == group[0].grouped_id]
+                          if group[0].grouped_id else group)
+            candidate = is_candidate(same_group, store.config)
             # Reuse the batch only when complete_album's entire ID window is present.
-            fully_in_batch = (min(message.id for message in same_group) - 9 >= messages[0].id
-                              and max(message.id for message in same_group) + 9 <= messages[-1].id)
+            fully_in_batch = (not group[0].grouped_id or (
+                min(message.id for message in same_group) - 9 >= messages[0].id
+                and max(message.id for message in same_group) + 9 <= messages[-1].id))
             if candidate or not fully_in_batch:
                 complete = (same_group if fully_in_batch else
                             await store.request(lambda: complete_album(client, source, group)))
@@ -244,13 +265,11 @@ async def scan_source(client, source, store, *, historical):
                 if time.time() - max(message.date.timestamp() for message in complete) < 30:
                     return
                 ids = [message.id for message in complete]
-                videos = video_documents(complete)
-                if any(attribute.duration is None or attribute.duration > MIN_DURATION
-                       for _, attribute in videos):
+                if is_candidate(complete, store.config):
                     with store.connection:
                         store.connection.execute(
                             "INSERT OR IGNORE INTO album_jobs(group_id,message_ids,historical) VALUES(?,?,?)",
-                            (group[0].grouped_id, json.dumps(ids), int(historical)))
+                            (group[0].grouped_id or -group[0].id, json.dumps(ids), int(historical)))
         # A group spanning the initialization boundary is queued once, while each cursor
         # advances only over messages belonging to its own scan.
         with store.connection:
@@ -270,18 +289,27 @@ async def publish_album(client, source, target, store, job):
             or any(type(ident) is not int or ident < 1 for ident in ids)
             or ids != sorted(set(ids))):
         raise ValueError("Stored source album IDs are invalid")
-    members = [SimpleNamespace(id=ident, grouped_id=job["group_id"]) for ident in ids]
-    complete = await store.request(lambda: complete_album(client, source, members))
+    if job["group_id"] < 0:
+        if not store.config.include_single or ids != [-job["group_id"]]:
+            raise ValueError("Stored single-media IDs are invalid")
+        complete = await store.request(lambda: client.get_messages(source, ids=ids))
+        if any(message is None or message.grouped_id for message in complete):
+            raise ValueError("Source single media changed or is unavailable")
+    else:
+        members = [SimpleNamespace(id=ident, grouped_id=job["group_id"]) for ident in ids]
+        complete = await store.request(lambda: complete_album(client, source, members))
     if [message.id for message in complete] != ids:
         raise ValueError("Source album changed; inspect before publication")
     videos = video_documents(complete)
     durations = [attribute.duration for _, attribute in videos]
-    if not any(duration is not None and duration > MIN_DURATION for duration in durations):
+    if store.config.min_duration is not None and not any(
+        duration is not None and duration > store.config.min_duration for duration in durations
+    ):
         if any(duration is None for duration in durations):
             raise ValueError("Video duration unavailable; cannot determine eligibility")
         store.update_album(job, "skipped", "No video strictly longer than 20 minutes")
         return
-    if len(complete) < 2 or any(
+    if (len(complete) < 2 and job["group_id"] > 0) or any(
         not (isinstance(message.media, types.MessageMediaPhoto)
              or (isinstance(message.media, types.MessageMediaDocument)
                  and any(isinstance(attribute, types.DocumentAttributeVideo)
@@ -339,6 +367,71 @@ async def source_worker(directory, config, limiter):
     store = AlbumStore(directory / config.state_file, recover=True, config=config, limiter=limiter)
     client = None
     source = target = None
+
+    async def process_turn():
+        nonlocal client, source, target
+        if not store.enabled():
+            return
+        if client is None:
+            client = create_reader(directory)
+        if not client.is_connected():
+            logger.info("Long-album connecting source=%s", config.source_username)
+            await store.request(client.connect)
+            source = target = None
+        if source is None:
+            me = await store.request(client.get_me)
+            if not me or me.bot:
+                raise ValueError("Publication requires an authorized user account")
+            logger.info("Long-album account verified source=%s", config.source_username)
+            resolved_source = await store.request(
+                lambda: client.get_entity(f"https://t.me/{config.source_username}"))
+            resolved_target = await store.request(
+                lambda: client.get_entity(f"https://t.me/{config.target_username}"))
+            if (not isinstance(resolved_source, types.Channel) or not resolved_source.broadcast
+                    or resolved_source.id != config.source_id
+                    or (resolved_source.username or "").casefold() != config.source_username.casefold()):
+                raise ValueError("Source identity changed")
+            if (not isinstance(resolved_target, types.Channel) or not resolved_target.broadcast
+                    or resolved_target.id != config.target_id
+                    or (resolved_target.username or "").casefold() != config.target_username.casefold()):
+                raise ValueError("Target identity changed")
+            permissions = await store.request(lambda: client.get_permissions(resolved_target, me))
+            if not permissions.is_admin or not permissions.post_messages:
+                raise ValueError("Target posting permission is missing")
+            if store.progress_row() is None:
+                latest = await store.request(lambda: client.get_messages(resolved_source, limit=1))
+                store.initialize(latest[0].id if latest else 0)
+            source, target = resolved_source, resolved_target
+            logger.info("Long-album collector ready: @%s -> @%s",
+                        config.source_username, config.target_username)
+        if not await scan_target(client, target, store):
+            return
+        if not store.pending_album():
+            await scan_source(client, source, store, historical=False)
+            if not store.pending_album():
+                await scan_source(client, source, store, historical=True)
+        job = store.pending_album()
+        if job:
+            logger.info("Long-album processing source=%s group=%s",
+                        config.source_username, job["group_id"])
+            try:
+                await publish_album(client, source, target, store, job)
+            except errors.FloodWaitError:
+                raise
+            except (OSError, ConnectionError, TimeoutError, errors.RPCError,
+                    ValueError, RuntimeError) as error:
+                current = store.connection.execute(
+                    "SELECT status FROM album_jobs WHERE group_id=?", (job["group_id"],)
+                ).fetchone()["status"]
+                store.update_album(job, "uncertain" if current == "sending" else "failed",
+                                   f"{type(error).__name__}: {error}")
+                logger.exception("Album job requires inspection: source=%s group=%s",
+                                 config.source_username, job["group_id"])
+                if current == "sending" or isinstance(error, SourceValidationError) or (
+                    isinstance(error, errors.RPCError) and error.code in (400, 401, 403, 406)
+                ):
+                    store.set_enabled(False)
+
     try:
         while True:
             if not store.enabled():
@@ -348,64 +441,7 @@ async def source_worker(directory, config, limiter):
                 await asyncio.sleep(10)
                 continue
             try:
-                if client is None:
-                    client = create_reader(directory)
-                if not client.is_connected():
-                    logger.info("Long-album connecting source=%s", config.source_username)
-                    await store.request(client.connect)
-                    source = target = None
-                if source is None:
-                    me = await store.request(client.get_me)
-                    if not me or me.bot:
-                        raise ValueError("Publication requires an authorized user account")
-                    logger.info("Long-album account verified source=%s", config.source_username)
-                    source = await store.request(
-                        lambda: client.get_entity(f"https://t.me/{config.source_username}"))
-                    target = await store.request(
-                        lambda: client.get_entity(f"https://t.me/{config.target_username}"))
-                    if (not isinstance(source, types.Channel) or not source.broadcast
-                            or source.id != config.source_id
-                            or (source.username or "").casefold() != config.source_username.casefold()):
-                        raise ValueError("Source identity changed")
-                    if (not isinstance(target, types.Channel) or not target.broadcast
-                            or target.id != config.target_id
-                            or (target.username or "").casefold() != config.target_username.casefold()):
-                        raise ValueError("Target identity changed")
-                    permissions = await store.request(lambda: client.get_permissions(target, me))
-                    if not permissions.is_admin or not permissions.post_messages:
-                        raise ValueError("Target posting permission is missing")
-                    if store.progress_row() is None:
-                        latest = await store.request(lambda: client.get_messages(source, limit=1))
-                        store.initialize(latest[0].id if latest else 0)
-                    logger.info("Long-album collector ready: @%s -> @%s",
-                                config.source_username, config.target_username)
-                if not await scan_target(client, target, store):
-                    continue
-                await scan_source(client, source, store, historical=False)
-                if not store.pending_album():
-                    await scan_source(client, source, store, historical=True)
-                job = store.pending_album()
-                if job:
-                    logger.info("Long-album processing source=%s group=%s",
-                                config.source_username, job["group_id"])
-                    try:
-                        await publish_album(client, source, target, store, job)
-                    except errors.FloodWaitError:
-                        raise
-                    except (OSError, ConnectionError, TimeoutError, errors.RPCError,
-                            ValueError, RuntimeError) as error:
-                        current = store.connection.execute(
-                            "SELECT status FROM album_jobs WHERE group_id=?", (job["group_id"],)
-                        ).fetchone()["status"]
-                        store.update_album(job, "uncertain" if current == "sending" else "failed",
-                                           f"{type(error).__name__}: {error}")
-                        logger.exception("Album job requires inspection: source=%s group=%s",
-                                         config.source_username, job["group_id"])
-                        if current == "sending" or isinstance(error, SourceValidationError) or (
-                            isinstance(error, errors.RPCError) and error.code in (400, 401, 403)
-                        ):
-                            store.set_enabled(False)
-                await asyncio.sleep(5)
+                await limiter.run_turn(process_turn)
             except errors.FloodWaitError as error:
                 logger.warning("Long-album rate limit: %s seconds; waiting", error.seconds)
             except (ValueError, errors.RPCError) as error:
@@ -418,7 +454,7 @@ async def source_worker(directory, config, limiter):
                     await client.disconnect()
                 source = target = None
                 store.postpone(60)
-            await asyncio.sleep(5)
+            await asyncio.sleep(TURN_INTERVAL)
     finally:
         try:
             if client:

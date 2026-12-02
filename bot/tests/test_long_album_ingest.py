@@ -1,3 +1,4 @@
+import asyncio
 import json
 import tempfile
 import unittest
@@ -86,6 +87,111 @@ class AlbumTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.row()["status"], "skipped")
         self.client.forward_messages.assert_not_awaited()
 
+    async def test_photo_source_forwards_photo_albums_and_short_videos(self):
+        self.store.config = ingest.MMB520A_SOURCE
+        self.source.id = self.store.config.source_id
+        for photos_only in (False, True):
+            with self.subTest(photos_only=photos_only):
+                with self.store.connection:
+                    self.store.connection.execute("DELETE FROM album_jobs")
+                for message in self.messages:
+                    if photos_only:
+                        message.document = None
+                        message.media = types.MessageMediaPhoto(photo=SimpleNamespace(id=message.id))
+                    else:
+                        message.document.attributes[0].duration = 10
+                await ingest.publish_album(
+                    self.client, self.source, self.target, self.store, self.enqueue())
+                self.assertEqual(self.row()["status"], "sent")
+
+    async def test_photo_source_scans_and_forwards_single_media_but_not_text(self):
+        self.store.config = ingest.MMB520A_SOURCE
+        self.source.id = self.store.config.source_id
+        photo = SimpleNamespace(
+            id=1, grouped_id=None, document=None,
+            media=types.MessageMediaPhoto(photo=SimpleNamespace(id=1)),
+            date=self.messages[0].date)
+        short = video(2, 5, group=None)
+        text = SimpleNamespace(
+            id=3, grouped_id=None, document=None, media=None, date=photo.date)
+
+        async def iterate(source, **options):
+            for item in (photo, short, text):
+                yield item
+
+        self.client.iter_messages = iterate
+        await ingest.scan_source(self.client, self.source, self.store, historical=True)
+        jobs = self.store.connection.execute("SELECT * FROM album_jobs ORDER BY rowid").fetchall()
+        self.assertEqual({row["group_id"] for row in jobs}, {-1, -2})
+        for job in jobs:
+            ident = -job["group_id"]
+            self.client.get_messages.return_value = [photo if ident == 1 else short]
+            self.client.forward_messages.return_value = [SimpleNamespace(id=100 + ident)]
+            await ingest.publish_album(self.client, self.source, self.target, self.store, job)
+        self.assertEqual(self.store.connection.execute(
+            "SELECT COUNT(*) FROM album_jobs WHERE status='sent'").fetchone()[0], 2)
+        self.assertEqual(self.store.progress_row()["history"], 3)
+
+    async def test_original_sources_still_ignore_single_media_and_short_albums(self):
+        batch = [video(1, 2000, group=None), video(2, 5), video(3, 10)]
+
+        async def iterate(source, **options):
+            for item in batch:
+                yield item
+
+        self.client.iter_messages = iterate
+        with patch.object(ingest, "complete_album", AsyncMock(return_value=batch[1:])):
+            await ingest.scan_source(self.client, self.source, self.store, historical=True)
+        self.assertIsNone(self.store.pending_album())
+
+    async def test_videos_hd_single_videos_require_strictly_more_than_twenty_minutes(self):
+        self.store.config = ingest.VIDEOS_HD_SOURCE
+        self.source.id = self.store.config.source_id
+        short = video(1, 1200, group=None)
+        long = video(2, 1201, group=None)
+
+        async def iterate(source, **options):
+            yield short
+            yield long
+
+        self.client.iter_messages = iterate
+        await ingest.scan_source(self.client, self.source, self.store, historical=True)
+        job = self.store.pending_album()
+        self.assertEqual(job["group_id"], -2)
+        self.assertEqual(json.loads(job["message_ids"]), [2])
+        self.assertEqual(self.store.connection.execute("SELECT COUNT(*) FROM album_jobs").fetchone()[0], 1)
+        self.client.get_messages.return_value = [long]
+        self.client.forward_messages.return_value = [SimpleNamespace(id=102)]
+        await ingest.publish_album(self.client, self.source, self.target, self.store, job)
+        self.client.forward_messages.assert_awaited_once_with(
+            self.target, [2], from_peer=self.source, drop_author=True,
+            drop_media_captions=False, silent=True)
+        self.assertEqual(self.row()["status"], "sent")
+
+    async def test_single_video_shortened_to_twenty_minutes_is_not_published(self):
+        self.store.config = ingest.VIDEOS_HD_SOURCE
+        self.source.id = self.store.config.source_id
+        with self.store.connection:
+            self.store.connection.execute(
+                "INSERT INTO album_jobs(group_id,message_ids,historical) VALUES(-1,'[1]',1)")
+        self.client.get_messages.return_value = [video(1, 1200, group=None)]
+        await ingest.publish_album(
+            self.client, self.source, self.target, self.store, self.store.pending_album())
+        self.client.forward_messages.assert_not_awaited()
+        self.assertEqual(self.row()["status"], "skipped")
+
+    async def test_deleted_single_media_is_not_forwarded(self):
+        self.store.config = ingest.MMB520A_SOURCE
+        self.source.id = self.store.config.source_id
+        with self.store.connection:
+            self.store.connection.execute(
+                "INSERT INTO album_jobs(group_id,message_ids,historical) VALUES(-1,'[1]',1)")
+        self.client.get_messages.return_value = [None]
+        with self.assertRaisesRegex(ValueError, "unavailable"):
+            await ingest.publish_album(
+                self.client, self.source, self.target, self.store, self.store.pending_album())
+        self.client.forward_messages.assert_not_awaited()
+
     async def test_any_existing_video_skips_entire_album(self):
         self.store.config = replace(ingest.ORIGINAL_SOURCE, deduplicate=True)
         with self.store.connection:
@@ -164,7 +270,7 @@ class AlbumTests(unittest.IsolatedAsyncioTestCase):
                 await ingest.AlbumStore.request(self.store, limited)
         restarted = ingest.AlbumStore(self.path)
         self.addCleanup(restarted.close)
-        self.assertEqual(restarted.deadline(), 1150)
+        self.assertEqual(restarted.deadline(), 1031)
 
     async def test_sources_share_and_persist_rate_limit(self):
         limiter = ingest.SharedRateLimiter(self.path.parent / "rate.sqlite3", [1010])
@@ -179,22 +285,69 @@ class AlbumTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(ingest.time, "time", return_value=1010):
             with self.assertRaises(errors.FloodWaitError):
                 await ingest.AlbumStore.request(self.store, limited)
-            self.assertEqual(limiter.deadline(), 1160)
+            self.assertEqual(limiter.deadline(), 1041)
             other.postpone(200)
         restarted = ingest.SharedRateLimiter(self.path.parent / "rate.sqlite3")
         self.addCleanup(restarted.close)
         self.assertEqual(restarted.deadline(), 1210)
 
-    async def test_shared_rate_limit_sets_thirty_second_deadline(self):
+    async def test_turn_waits_ten_seconds_but_requests_do_not_add_delays(self):
         limiter = ingest.SharedRateLimiter(self.path.parent / "rate.sqlite3")
         self.addCleanup(limiter.close)
         operation = AsyncMock(return_value="ok")
+
+        async def turn():
+            self.assertEqual(await limiter.request(operation), "ok")
+            self.assertEqual(await limiter.request(operation), "ok")
+
         with patch.object(ingest.time, "time", return_value=1000):
-            self.assertEqual(await limiter.request(operation), "ok")
-            self.assertEqual(limiter.deadline(), 1030)
-        with patch.object(ingest.time, "time", return_value=1030):
-            self.assertEqual(await limiter.request(operation), "ok")
-            self.assertEqual(limiter.deadline(), 1060)
+            await limiter.run_turn(turn)
+            self.assertEqual(limiter.deadline(), 1010)
+        with patch.object(ingest.time, "time", return_value=1010):
+            await limiter.run_turn(turn)
+            self.assertEqual(limiter.deadline(), 1020)
+        self.assertEqual(operation.await_count, 4)
+
+    async def test_flood_wait_during_turn_is_not_shortened_by_turn_pacing(self):
+        limiter = ingest.SharedRateLimiter(self.path.parent / "rate.sqlite3")
+        self.addCleanup(limiter.close)
+        operation = AsyncMock(side_effect=errors.FloodWaitError(request=None, capture=30))
+
+        async def turn():
+            await limiter.request(operation)
+
+        with patch.object(ingest.time, "time", return_value=1000):
+            with self.assertRaises(errors.FloodWaitError):
+                await limiter.run_turn(turn)
+            self.assertEqual(limiter.deadline(), 1031)
+
+    async def test_queued_job_is_published_before_more_scanning(self):
+        self.enqueue()
+        source = types.Channel(
+            id=ingest.SOURCE_ID, title="source", photo=types.ChatPhotoEmpty(),
+            date=datetime.now(timezone.utc), broadcast=True, username=ingest.SOURCE_USERNAME)
+        target = types.Channel(
+            id=ingest.TARGET_ID, title="target", photo=types.ChatPhotoEmpty(),
+            date=datetime.now(timezone.utc), broadcast=True, username=ingest.TARGET_USERNAME)
+        client = SimpleNamespace(
+            is_connected=lambda: True, disconnect=AsyncMock(),
+            get_me=AsyncMock(return_value=SimpleNamespace(bot=False)),
+            get_entity=AsyncMock(side_effect=[source, target]),
+            get_permissions=AsyncMock(return_value=SimpleNamespace(is_admin=True, post_messages=True)))
+
+        async def run_turn(operation):
+            await operation()
+
+        with patch.object(ingest, "AlbumStore", return_value=self.store), \
+                patch.object(ingest, "create_reader", return_value=client), \
+                patch.object(ingest, "scan_source", AsyncMock()) as scan, \
+                patch.object(ingest, "publish_album", AsyncMock()) as publish, \
+                patch.object(ingest.asyncio, "sleep", side_effect=asyncio.CancelledError):
+            with self.assertRaises(asyncio.CancelledError):
+                await ingest.source_worker(self.path.parent, ingest.ORIGINAL_SOURCE,
+                                           SimpleNamespace(run_turn=run_turn))
+        scan.assert_not_awaited()
+        publish.assert_awaited_once()
 
     async def test_source_configuration_prevents_cross_channel_publication(self):
         config = ingest.AlbumSource(9, "other", 8, "target", "other.sqlite3")

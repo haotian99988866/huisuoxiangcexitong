@@ -15,6 +15,7 @@ SOURCES = {
     4275947981: ("会所探花", "gcthTg"),
     4339335601: ("网红主播大秀", "dydmdsj"),
 }
+CATALOG_SOURCES = {source: value for source, value in SOURCES.items() if source != 4474230570}
 
 
 def cover_path(message_id, source_id=CHANNEL_ID):
@@ -80,9 +81,9 @@ def catalog(query=None, page=1, limit=24, category=None):
     if type(limit) is not int or not 1 <= limit <= 60:
         raise ValueError("每页数量不合法")
     if category is not None and (not isinstance(category, str)
-                                 or category not in {str(source) for source in SOURCES}):
+                                 or category not in {str(source) for source in CATALOG_SOURCES}):
         raise ValueError("影片分类不合法")
-    conditions, params = [], []
+    conditions, params = ["source_id<>4474230570"], []
     if query:
         conditions.append("title LIKE %s")
         params.append(f"%{query}%")
@@ -112,7 +113,7 @@ def catalog(query=None, page=1, limit=24, category=None):
             "cover": f"adult-cover/{row['source_id']}/{row['message_id']}" if row["has_cover"] else None,
             "url": f"https://t.me/{SOURCES[row['source_id']][1]}/{row['message_id']}",
         } for row in rows],
-        "categories": [{"id": str(source), "name": label} for source, (label, _) in SOURCES.items()],
+        "categories": [{"id": str(source), "name": label} for source, (label, _) in CATALOG_SOURCES.items()],
         "total": total,
         "page": page,
         "has_more": page * limit < total,
@@ -120,7 +121,7 @@ def catalog(query=None, page=1, limit=24, category=None):
 
 
 def has_cover(message_id, source_id=CHANNEL_ID):
-    if type(source_id) is not int or source_id not in SOURCES:
+    if type(source_id) is not int or source_id not in CATALOG_SOURCES:
         raise ValueError("来源频道不合法")
     conn = get_conn()
     try:

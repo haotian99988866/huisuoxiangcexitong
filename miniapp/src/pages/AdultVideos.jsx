@@ -7,6 +7,7 @@ import { Cover, durationText, openMovie } from './MovieList'
 import { bindBackButton } from '../utils/twa'
 import { rememberModuleScroll, useModuleScroll, useModuleState } from '../utils/moduleState'
 import usePagedCatalog from '../utils/usePagedCatalog'
+import { isLegacyModelCategory, isLegacyModelItem } from '../utils/modelPhotos'
 import './MovieList.css'
 
 const itemKey = item => item.id
@@ -30,7 +31,8 @@ export default function AdultVideos() {
 function AdultVideoCatalog() {
   const [input, setInput] = useModuleState('adultVideos.input', '')
   const [filter, setFilter] = useModuleState('adultVideos.filter', { query: '' })
-  const [category, setCategory] = useModuleState('adultVideos.category', '')
+  const [savedCategory, setCategory] = useModuleState('adultVideos.category', '')
+  const category = isLegacyModelCategory({ id: savedCategory }) ? '' : savedCategory
   const [categories, setCategories] = useState([])
   const catalog = usePagedCatalog('adultVideos',
     { action: 'get_adult_videos', query: filter.query, category }, 'items', itemKey)
@@ -39,7 +41,7 @@ function AdultVideoCatalog() {
   const search = useRef(null)
   useModuleScroll('adultVideos', catalog.ready)
   useEffect(() => {
-    if (catalog.data?.categories) setCategories(catalog.data.categories)
+    if (catalog.data?.categories) setCategories(catalog.data.categories.filter(item => !isLegacyModelCategory(item)))
   }, [catalog.data])
   useEffect(() => {
     const timer = setTimeout(() => setFilter(previous => previous.query === input.trim()
@@ -69,9 +71,9 @@ function AdultVideoCatalog() {
       {Array.from({ length: 6 }, (_, index) => <div className="movie-skeleton-card" key={index} />)}
     </div> : error && !catalog.ready ? <div className="movie-state" role="alert"><p>{error}</p>
       <button type="button" onClick={refresh}>重新加载</button></div>
-      : !data.items.length ? <div className="movie-state"><h2>{filter.query ? '没有找到相关影片' : '暂无影片'}</h2>
+      : !data.items.filter(item => !isLegacyModelItem(item)).length ? <div className="movie-state"><h2>{filter.query ? '没有找到相关影片' : '暂无影片'}</h2>
         <p>{filter.query ? '试试其他关键词。' : '收录后会在这里展示。'}</p></div>
-        : <div className="movie-grid">{data.items.map(item => <button type="button" className="movie-card"
+        : <div className="movie-grid">{data.items.filter(item => !isLegacyModelItem(item)).map(item => <button type="button" className="movie-card"
           key={item.id} onClick={() => { rememberModuleScroll('adultVideos'); openMovie(item.url) }}>
           <div className="movie-poster"><Cover src={item.cover} label="影片" />
             <span className="movie-card-badge">Telegram 播放</span><span className="movie-card-play" aria-hidden="true">▷</span>

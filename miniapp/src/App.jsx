@@ -4,6 +4,7 @@ import VenueList from './pages/VenueList'
 import MovieList from './pages/MovieList'
 import ShortDramas from './pages/ShortDramas'
 import AdultVideos from './pages/AdultVideos'
+import ModelPhotos from './pages/ModelPhotos'
 import Recharge from './pages/Recharge'
 import Membership from './pages/Membership'
 import PhoneTopup from './pages/PhoneTopup'
@@ -80,6 +81,7 @@ function Content() {
         <Route path="/movies" element={<MovieList />} />
         <Route path="/short-dramas" element={<ShortDramas />} />
         <Route path="/services/adult" element={isTenantEntry() ? <Navigate to="/movies" replace /> : <AdultVideos />} />
+        <Route path="/model-photos/*" element={isTenantEntry() ? <Navigate to="/movies" replace /> : <ModelPhotos />} />
         <Route path="/media" element={<Navigate to="/movies" replace />} />
         <Route path="/recharge" element={<Recharge />} />
         <Route path="/membership" element={<Membership />} />

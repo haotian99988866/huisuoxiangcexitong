@@ -283,7 +283,7 @@ function AnnouncementMedia({ item, index, onOpen, lead = false, active = true, l
   </figure>
 }
 
-function PhotoViewer({ photos, initialIndex, onClose }) {
+export function PhotoViewer({ photos, initialIndex, onClose, resolveImage = imageUrl }) {
   const dialogRef = useRef(null)
   const closeRef = useRef(onClose)
   closeRef.current = onClose
@@ -332,7 +332,7 @@ function PhotoViewer({ photos, initialIndex, onClose }) {
         touch.current = null
       }}>
       {failed ? <div className="news-viewer-error" role="alert"><p>图片暂时无法加载</p><button className="news-text-button" onClick={() => { setFailed(false); setRetry(value => value + 1) }}>重新加载</button></div>
-        : <img key={`${index}:${retry}`} src={imageUrl(photos[index])} alt={`大图 ${index + 1}`} onError={() => setFailed(true)} />}
+        : <img key={`${index}:${retry}`} src={resolveImage(photos[index], retry)} alt={`大图 ${index + 1}`} onError={() => setFailed(true)} />}
     </div>
     <footer>
       <button className="news-icon-button" disabled={index === 0} aria-label="上一张图片" onClick={() => change(index - 1)}><NewsIcon name="back" /></button>

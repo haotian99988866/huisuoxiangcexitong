@@ -1663,6 +1663,8 @@ if __name__ == "__main__":
     ensure_movie_tables()
     import adult_catalog
     adult_catalog.ensure_tables()
+    import model_photos
+    model_photos.ensure_tables()
     ensure_music_tables()
     announcements.ensure_tables()
     hotels.ensure_tables()

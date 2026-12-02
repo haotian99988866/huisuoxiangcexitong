@@ -21,7 +21,7 @@ export default function Services() {
       {[
         ['movies', '观影', '/movies'],
         ['movies', '短剧', '/short-dramas'],
-        ...(!isTenantEntry() ? [['movies', '成人观影', '/services/adult']] : []),
+        ...(!isTenantEntry() ? [['movies', '成人观影', '/services/adult'], ['movies', '模特写真', '/model-photos']] : []),
         ['music', '音乐', '/music'],
         ['location', '酒店', '/hotels'],
         ...serviceFeeds.map(item => [item.icon, item.label, item.path]),

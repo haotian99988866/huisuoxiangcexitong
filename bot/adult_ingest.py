@@ -53,7 +53,7 @@ class AdultStore(ServiceStore):
         if self.activation() is not None:
             return
         sources = {row[0] for row in self.connection.execute("SELECT source FROM service_progress")}
-        if sources != set(adult_catalog.SOURCES):
+        if not set(adult_catalog.CATALOG_SOURCES).issubset(sources):
             raise ValueError("Not all adult source boundaries are initialized")
         with self.connection:
             self.connection.execute("INSERT INTO service_settings VALUES('activation_at',?)",
@@ -222,7 +222,7 @@ async def worker(directory):
                         if not me or me.bot:
                             raise ValueError("Telegram reader must be a user account")
                         authorized = True
-                    for source_id, (_, username) in adult_catalog.SOURCES.items():
+                    for source_id, (_, username) in adult_catalog.CATALOG_SOURCES.items():
                         if not store.enabled():
                             break
                         if source_id not in channels:

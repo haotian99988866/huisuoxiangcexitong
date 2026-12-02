@@ -18,6 +18,31 @@ from delivery_posts import public_person_media
 media_blueprint = Blueprint("media", __name__)
 
 
+@media_blueprint.get("/model-photos/<int:ident>/media/<int:index>", endpoint="model_photo_media")
+def model_photo_media(ident, index):
+    import model_photos
+    import api_server
+
+    if g.tenant is not None:
+        return jsonify({"error": "此租户入口未开放模特写真"}), 403
+    try:
+        path = model_photos.media_path(ident, index, thumbnail=request.args.get("thumb") == "1")
+        if path is None:
+            return jsonify({"error": "找不到写真图片"}), 404
+        if not path.is_file():
+            api_server.logger.error("Model photo media missing work=%s index=%s", ident, index)
+            return jsonify({"error": "写真图片暂不可用"}), 503
+        response = send_file(path, mimetype="image/jpeg")
+        response.headers["Cache-Control"] = "private, no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
+    except ValueError:
+        return jsonify({"error": "找不到写真图片"}), 404
+    except pymysql.MySQLError:
+        api_server.logger.exception("Model photo media lookup failed")
+        return jsonify({"error": "写真图片暂不可用"}), 503
+
+
 @media_blueprint.get("/adult-cover/<int:message_id>", defaults={"source_id": None}, endpoint="adult_cover_legacy")
 @media_blueprint.get("/adult-cover/<int:source_id>/<int:message_id>", endpoint="adult_cover")
 def adult_cover(message_id, source_id):

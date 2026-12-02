@@ -14,7 +14,7 @@ export function orderMatches(order, filter) {
 }
 
 export function navigationSection(pathname) {
-  if (/^\/(?:media|movies|music|announcements|services|membership|phone-topup|hotels|short-dramas|subscriptions)(?:\/|$)/.test(pathname)) return 'personal'
+  if (/^\/(?:media|movies|music|announcements|services|model-photos|membership|phone-topup|hotels|short-dramas|subscriptions)(?:\/|$)/.test(pathname)) return 'personal'
   if (/^\/(?:personal|recharge|orders|wallet-history|consumption|admin)(?:\/|$)/.test(pathname)) return 'personal'
   return 'home'
 }

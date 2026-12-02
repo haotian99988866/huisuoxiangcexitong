@@ -14,6 +14,7 @@ import tempfile
 import time
 
 from dotenv import load_dotenv
+import pymysql
 from telethon import TelegramClient, events, errors, types, utils
 
 from channel_sync_clean import clean_news_text, is_news_advertisement, exceeds_news_limits, cleaned_news_emoji_count
@@ -647,6 +648,18 @@ async def run(mode, directory, news_only=False):
                     logger.exception("Long-album collector stopped; retrying in 30 seconds")
                     await asyncio.sleep(30)
 
+        async def monitor_model_photos():
+            from model_photo_ingest import worker as model_worker
+            while True:
+                try:
+                    await model_worker(directory)
+                except RuntimeError:
+                    logger.exception("Model photo collector unavailable; retrying in 60 seconds")
+                    await asyncio.sleep(60)
+                except (OSError, ValueError, sqlite3.Error, pymysql.MySQLError):
+                    logger.exception("Model photo collector stopped; retrying in 30 seconds")
+                    await asyncio.sleep(30)
+
         logger.info("READY: news sources=%s -> @haotiancm99988866; news_only=%s",
                     ",".join(name for name, _ in NEWS_SOURCES), news_only)
         async with asyncio.TaskGroup() as tasks:
@@ -660,6 +673,7 @@ async def run(mode, directory, news_only=False):
                 tasks.create_task(monitor_services())
                 tasks.create_task(monitor_adult())
                 tasks.create_task(monitor_long_albums())
+                tasks.create_task(monitor_model_photos())
             tasks.create_task(worker(user, bot, sources, target, store, directory))
             tasks.create_task(announcement_worker(bot, target, store))
             for source in sources:

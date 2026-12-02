@@ -6,6 +6,7 @@ from flask import g, jsonify, request
 import announcements
 import hotels
 import service_posts
+import model_photos
 import venue_recommendations
 from tenants import public_config
 
@@ -130,6 +131,25 @@ def _service_read(data, *, detail):
         return jsonify({"error": "服务消息暂不可用，请稍后重试"}), 503
 
 
+def _model_photos_read(data, *, detail):
+    if g.tenant is not None:
+        return jsonify({"error": "此租户入口未开放模特写真"}), 403
+    try:
+        result = (model_photos.detail(data.get("id")) if detail
+                  else model_photos.catalog(data.get("page", 1), data.get("kind", "all")))
+        if result is None:
+            return jsonify({"error": "写真作品不存在"}), 404
+        response = jsonify(result)
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 400
+    except pymysql.MySQLError:
+        import api_server
+        api_server.logger.exception("Model photo catalog unavailable")
+        return jsonify({"error": "写真作品暂不可用，请稍后重试"}), 503
+
+
 # Public read actions migrated out of api_server.webhook; other actions stay in webhook().
 PUBLIC_READ_HANDLERS = {
     "tenant_config": _tenant_config,
@@ -139,6 +159,8 @@ PUBLIC_READ_HANDLERS = {
     "get_announcement": _get_announcement,
     "get_service_posts": _get_service_posts,
     "get_service_post": _get_service_post,
+    "get_model_photos": lambda data: _model_photos_read(data, detail=False),
+    "get_model_photo": lambda data: _model_photos_read(data, detail=True),
 }
 
 
