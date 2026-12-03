@@ -11,9 +11,13 @@ export function listingValue(item, ...labels) {
 }
 
 export function listingInfo(item, vehicles = false) {
-  const priceLabels = vehicles ? ['出租', '租金', '价格'] : ['租金', '售价', '价格']
+  const priceLabels = vehicles ? ['出租', '月租', '租金', '售价', '出售', '价格'] : ['租金', '月租', '售价', '出售', '价格']
   const price = listingValue(item, ...priceLabels)
   const priceLabel = price ? priceLabels.find(label => listingValue(item, label) === price) : ''
+  const prices = price ? priceLabels.flatMap(label => {
+    const value = listingValue(item, label)
+    return value ? [{ label, value }] : []
+  }) : []
   const title = listingValue(item, vehicles ? '车型' : '户型') || item.title
   const location = vehicles ? '' : listingValue(item, '位置', '地址')
   const features = (vehicles ? ['年款', '年份', '年龄', '里程', '公里数', '变速箱', '排量', '燃料']
@@ -23,5 +27,5 @@ export function listingInfo(item, vehicles = false) {
     const displayLabel = vehicles && label === '年龄' && /^(?:19|20)\d{2}年?$/.test(value) ? '年份' : label
     return [{ label: displayLabel, value }]
   })
-  return { title: listingText(title), location, price, priceLabel, features }
+  return { title: listingText(title), location, price, priceLabel, prices, features }
 }

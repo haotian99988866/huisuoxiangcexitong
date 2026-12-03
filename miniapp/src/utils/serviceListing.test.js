@@ -8,7 +8,8 @@ test('housing summaries use explicit fields without inventing area or monthly un
     { label: '租金', value: '# 800$' },
   ] }
   assert.deepEqual(listingInfo(item), {
-    title: '4房 排屋', location: 'TL社区', price: '800$', priceLabel: '租金', features: [],
+    title: '4房 排屋', location: 'TL社区', price: '800$', priceLabel: '租金',
+    prices: [{ label: '租金', value: '800$' }], features: [],
   })
   assert.equal(listingInfo({ title: '特惠单间', attributes: [] }).price, '')
 })
@@ -32,4 +33,16 @@ test('conflicting prices never become a guessed single price or sale-price fallb
   ] }
   assert.equal(listingValue(item, '租金', '售价'), '')
   assert.equal(listingInfo(item).price, '')
+})
+
+test('vehicle summaries distinguish rental and sale prices without inventing currency', () => {
+  const item = { title: '车辆', attributes: [
+    { label: '月租', value: '5000$' }, { label: '出售', value: '85000$ 金边现车' },
+  ] }
+  assert.deepEqual(listingInfo(item, true).prices, [
+    { label: '月租', value: '5000$' }, { label: '出售', value: '85000$ 金边现车' },
+  ])
+  assert.deepEqual(listingInfo({ title: '车辆', attributes: [
+    { label: '出售', value: '178000$' },
+  ] }, true).prices, [{ label: '出售', value: '178000$' }])
 })

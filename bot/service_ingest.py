@@ -20,6 +20,8 @@ import service_posts
 logger = logging.getLogger(__name__)
 INTERVAL = 5
 SCAN_LIMIT = 50
+CAPTION_CHECK_INTERVAL = 6 * 60 * 60
+CAPTION_REQUEST_SPACING = 60
 
 
 class ServiceStore(JobStore):
@@ -33,6 +35,13 @@ class ServiceStore(JobStore):
             );
             CREATE TABLE IF NOT EXISTS service_settings (key TEXT PRIMARY KEY,value REAL NOT NULL);
         """)
+
+    def ensure_caption_checks(self):
+        self.connection.execute("""CREATE TABLE IF NOT EXISTS service_caption_checks (
+            source INTEGER NOT NULL, job_key TEXT NOT NULL, next_check REAL NOT NULL,
+            PRIMARY KEY (source,job_key)
+        )""")
+        self.connection.commit()
 
     def initialize(self, source, latest):
         with self.connection:
@@ -70,6 +79,19 @@ class ServiceStore(JobStore):
         return self.connection.execute(
             "SELECT * FROM jobs WHERE source=? AND target=? AND status='queued'"
             " ORDER BY is_backfill,rowid LIMIT 1", (source, service)).fetchone()
+
+    def caption_due(self, source, key):
+        row = self.connection.execute(
+            "SELECT next_check FROM service_caption_checks WHERE source=? AND job_key=?",
+            (source, key)).fetchone()
+        return row is None or row[0] <= time.time()
+
+    def mark_caption_check(self, source, key):
+        with self.connection:
+            self.connection.execute(
+                "INSERT INTO service_caption_checks VALUES(?,?,?)"
+                " ON CONFLICT(source,job_key) DO UPDATE SET next_check=excluded.next_check",
+                (source, key, time.time() + CAPTION_CHECK_INTERVAL))
 
 
 async def scan(reader, channel, service, store, *, historical):
@@ -143,9 +165,52 @@ async def collect(reader, channel, service, store, job):
     logger.info("Indexed service=%s source=%s ids=%s media=%s", service, channel.id, ids, len(media))
 
 
+async def recover_missing_caption(reader, channel, service, store):
+    candidates = await asyncio.to_thread(service_posts.missing_caption_candidates, service)
+    candidate = next((row for row in candidates if store.caption_due(channel.id, row["job_key"])), None)
+    if candidate is None:
+        return
+    ids = json.loads(candidate["message_ids"]) if isinstance(candidate["message_ids"], str) else candidate["message_ids"]
+
+    async def request(operation):
+        try:
+            return await store.request(operation)
+        finally:
+            store.postpone(CAPTION_REQUEST_SPACING)
+
+    store.postpone(CAPTION_REQUEST_SPACING)
+    try:
+        messages = await request(lambda: reader.get_messages(channel, ids=ids))
+        if len(messages) != len(ids) or any(message is None for message in messages):
+            raise ValueError("Caption recovery source message is unavailable")
+        if [message.id for message in messages] != ids:
+            raise ValueError("Caption recovery source message order changed")
+        if getattr(channel, "noforwards", False) or any(getattr(message, "noforwards", False) for message in messages):
+            raise ValueError("Caption recovery source is protected")
+        if any(message.date < service_posts.START_AT for message in messages):
+            raise ValueError("Caption recovery source predates authorized start")
+        if messages[0].grouped_id:
+            complete = await request(lambda: complete_album(reader, channel, messages))
+            if [message.id for message in complete] != ids:
+                raise ValueError("Caption recovery album membership changed")
+            messages = complete
+        elif len(messages) != 1:
+            raise ValueError("Caption recovery expected a single message")
+        body = "\n\n".join(service_posts.clean_body(message.message, getattr(message, "entities", ()))
+                           for message in messages if message.message).strip()
+        if body and await asyncio.to_thread(service_posts.restore_missing_caption, service, candidate["id"],
+                                            candidate["job_key"], ids, body):
+            logger.info("Restored service caption category=%s id=%s", service, candidate["id"])
+        store.mark_caption_check(channel.id, candidate["job_key"])
+    except ValueError:
+        store.mark_caption_check(channel.id, candidate["job_key"])
+        raise
+
+
 async def service_worker(reader, directory, *, once=False):
     with single_instance(directory, "service-ingest.lock"):
         store = ServiceStore(directory / "service-ingest.sqlite3")
+        store.ensure_caption_checks()
         contexts = {}
         ready = False
 
@@ -185,6 +250,8 @@ async def service_worker(reader, directory, *, once=False):
                             except ValueError as error:
                                 store.update(job, "failed", error=str(error))
                                 raise
+                        else:
+                            await recover_missing_caption(reader, channel, service, store)
                     except errors.FloodWaitError as error:
                         record_worker_failure(store.connection, f"service_{service}", error)
                         logger.warning("Service flood wait %s seconds; deadline persisted", error.seconds)

@@ -178,7 +178,8 @@
 .service-quick-grid svg {
   width: 28px;
   height: 28px;
-  color: #9b6f32;
+  flex-shrink: 0;
+  color: var(--ink-accent);
 }
 .service-quick-grid .service-long-label {
   max-width: 100%;
@@ -186,6 +187,8 @@
   text-align: center;
   overflow-wrap: anywhere;
   font-size: 13px;
+  line-height: 1.4;
+  text-wrap: balance;
 }
 .service-quick-grid a:focus-visible {
   outline: 2px solid var(--ink-accent);

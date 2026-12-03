@@ -30,9 +30,11 @@ PROMO_LINE = re.compile(
     r"查看|进入|進入|导航|導航|链接|鏈接)+"
 )
 LISTING_FIELD = re.compile(
-    r"^[^\w]*(地址|位置|户型|面积|租金|售价|出租|价格|车型|年款|年份|年龄|"
+    r"^[^\w]*(地址|位置|户型|面积|租金|月租|售价|出售|出租|价格|车型|年款|年份|年龄|"
     r"里程|公里数|变速箱|排量|燃料|押金|租期)\s*[:：]\s*(\S.*?)\s*$"
 )
+INLINE_PRICE_FIELD = re.compile(r"\s+(?=(?:月租|租金|出租|售价|出售|价格)\s*[:：])")
+KHMER_PRICE = re.compile(r"^[^\w]*តម្លៃ\s*[:：]?\s*([0-9][0-9,.]*\s*(?:[$€£¥]|USD|KHR|VND))", re.IGNORECASE)
 
 
 def clean_body(text, entities=()):
@@ -132,13 +134,56 @@ def listing_attributes(body):
     attributes = []
     known = set()
     for line in body.splitlines():
-        match = LISTING_FIELD.match(line)
-        if match and any(char.isalnum() for char in match[2]):
-            pair = (match[1], match[2])
-            if pair not in known:
-                known.add(pair)
-                attributes.append({"label": pair[0], "value": pair[1]})
+        parts = INLINE_PRICE_FIELD.split(line) if LISTING_FIELD.match(line) else [line]
+        for part in parts:
+            match = LISTING_FIELD.match(part)
+            khmer = KHMER_PRICE.match(part) if not match else None
+            pair = (match[1], match[2]) if match else ("价格", khmer[1]) if khmer else None
+            if pair and any(char.isalnum() for char in pair[1]):
+                if pair not in known:
+                    known.add(pair)
+                    attributes.append({"label": pair[0], "value": pair[1]})
     return attributes
+
+
+def missing_caption_candidates(service):
+    category(service)
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""SELECT id,job_key,message_ids FROM service_posts
+                WHERE category=%s AND enabled=1 AND body='' ORDER BY published_at DESC,id DESC""",
+                        (service,))
+            return cur.fetchall()
+    finally:
+        conn.close()
+
+
+def restore_missing_caption(service, ident, key, ids, body):
+    category(service)
+    body = clean_body(body)
+    if not body:
+        return False
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT category,job_key,message_ids,body,enabled FROM service_posts WHERE id=%s FOR UPDATE",
+                        (ident,))
+            row = cur.fetchone()
+            if not row or row["category"] != service or row["job_key"] != key or not row["enabled"]:
+                raise ValueError("Service record identity changed during caption recovery")
+            stored_ids = json.loads(row["message_ids"]) if isinstance(row["message_ids"], str) else row["message_ids"]
+            if stored_ids != ids:
+                raise ValueError("Service record membership changed during caption recovery")
+            if row["body"]:
+                conn.commit()
+                return False
+            cur.execute("UPDATE service_posts SET body=%s WHERE id=%s AND body=''", (body, ident))
+            changed = cur.rowcount == 1
+        conn.commit()
+        return changed
+    finally:
+        conn.close()
 
 
 def clean_existing():

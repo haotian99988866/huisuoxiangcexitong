@@ -47,8 +47,9 @@
 .sf-features { display: flex; flex-wrap: wrap; gap: 5px; margin: 7px 0 2px; }
 .sf-features span { padding: 3px 6px; border-radius: 5px; background: var(--sf-wash); color: var(--sf-accent); font-size: 10px; }
 .sf-price { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; margin-top: 10px; }
+.sf-price-item { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; min-width: 0; }
 .sf-price strong { font-size: 20px; line-height: 1.3; font-weight: 750; color: var(--sf-price); overflow-wrap: anywhere; }
-.sf-price > span { font-size: 10px; color: #95a099; }
+.sf-price-item > span { font-size: 10px; color: #95a099; }
 .sf-price .sf-price-missing { color: #7d8983; font-size: 13px; }
 .sf-card-meta { display: flex; justify-content: space-between; align-items: center; gap: 6px; width: 100%; margin-top: auto; padding-top: 10px; color: #9ba59f; font-size: 10px; }
 .sf-card-meta > span { display: inline-flex; align-items: center; white-space: nowrap; }

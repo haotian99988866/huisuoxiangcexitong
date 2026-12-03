@@ -81,8 +81,9 @@ export default function ServiceFeedView({
 }
 
 function Price({ info }) {
-  return <div className="sf-price">{info.price ? <><strong>{info.price}</strong><span>{info.priceLabel} · 原文报价</span></>
-    : <span className="sf-price-missing">价格见介绍</span>}</div>
+  return <div className="sf-price">{info.prices.length ? info.prices.map(({ label, value }) =>
+    <div className="sf-price-item" key={label}><strong>{value}</strong><span>{label} · 原文报价</span></div>)
+    : <span className="sf-price-missing">暂未提取到报价</span>}</div>
 }
 
 function ListingCard({ item, vehicles, path, scrollKey, Cover }) {

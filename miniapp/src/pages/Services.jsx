@@ -20,13 +20,13 @@ export default function Services() {
     <section className="membership-panel service-quick-grid" aria-label="全部服务">
       {[
         ['movies', '观影', '/movies'],
-        ['movies', '短剧', '/short-dramas'],
-        ...(!isTenantEntry() ? [['movies', '成人观影', '/services/adult'], ['movies', '模特写真', '/model-photos']] : []),
+        ['shortDramas', '短剧', '/short-dramas'],
+        ...(!isTenantEntry() ? [['adultVideos', '成人观影', '/services/adult'], ['modelPhotos', '模特写真', '/model-photos']] : []),
         ['music', '音乐', '/music'],
-        ['location', '酒店', '/hotels'],
+        ['hotels', '酒店', '/hotels'],
         ...serviceFeeds.map(item => [item.icon, item.label, item.path]),
-        ['announcements', '资讯', '/announcements'],
-        ['announcements', '订阅', '/subscriptions'],
+        ['news', '东南亚大事件', '/announcements'],
+        ['subscriptions', '订阅', '/subscriptions'],
         ['membership', '会员', '/membership'],
         ['phone', '话费', '/phone-topup'],
       ].map(([icon, label, path]) => (

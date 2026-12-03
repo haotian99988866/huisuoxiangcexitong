@@ -7,9 +7,9 @@ export const moduleGroups = [
 ]
 
 export const serviceFeeds = [
-  { key: 'villas', label: '西港别墅', icon: 'venue', path: '/services/villas', startParam: 'villas' },
-  { key: 'apartments', label: '西港公寓', icon: 'venue', path: '/services/apartments', startParam: 'apartments' },
-  { key: 'rentals', label: '金边/西港租车', icon: 'delivery', path: '/services/rentals', startParam: 'rentals' },
+  { key: 'villas', label: '西港别墅', icon: 'villas', path: '/services/villas', startParam: 'villas' },
+  { key: 'apartments', label: '西港公寓', icon: 'apartments', path: '/services/apartments', startParam: 'apartments' },
+  { key: 'rentals', label: '金边/西港租车', icon: 'rentals', path: '/services/rentals', startParam: 'rentals' },
 ]
 
 export const modules = [

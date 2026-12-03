@@ -12,10 +12,22 @@ from telethon import errors, types
 import api_server
 from db import get_conn
 import service_posts as posts
-from service_ingest import ServiceStore, collect, download_post_media, scan
+from service_ingest import ServiceStore, collect, download_post_media, recover_missing_caption, scan
 
 
 class ServiceContactTests(unittest.TestCase):
+    def test_extracts_labeled_sale_monthly_rent_and_khmer_price(self):
+        body = ("车型：法拉利 488\n出售：178000$ 金边 现车\n"
+                "月租：5000$ 出售：85000$金边 现车\n"
+                "💵 -តម្លៃ90$ កក់១បង់១")
+        self.assertEqual(posts.listing_attributes(body), [
+            {"label": "车型", "value": "法拉利 488"},
+            {"label": "出售", "value": "178000$ 金边 现车"},
+            {"label": "月租", "value": "5000$"},
+            {"label": "出售", "value": "85000$金边 现车"},
+            {"label": "价格", "value": "90$"},
+        ])
+
     def test_listing_fields_are_explicit_complete_and_contact_free(self):
         body = ("✅位置：#星汇\n✅户型：特惠单间\n✅租金：\n"
                 "视频1️⃣3-13楼260$\n联系人：测试人 @example_contact\n"
@@ -121,6 +133,17 @@ class ServicePostTests(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_caption_recovery_restores_only_the_matching_empty_record(self):
+        posts.save("villas", "source:10", [10], "", [{"kind": "photo", "filename": "2-10.jpg"}], posts.START_AT)
+        candidate = posts.missing_caption_candidates("villas")[0]
+        with self.assertRaises(ValueError):
+            posts.restore_missing_caption("villas", candidate["id"], "source:10", [11], "租金：800$")
+        self.assertTrue(posts.restore_missing_caption("villas", candidate["id"], "source:10", [10],
+                                                      "租金：800$\n联系人：测试人 @example_contact"))
+        self.assertEqual(posts.detail("villas", candidate["id"])["body"], "租金：800$")
+        self.assertFalse(posts.restore_missing_caption("villas", candidate["id"], "source:10", [10], "租金：900$"))
+        self.assertFalse(posts.missing_caption_candidates("villas"))
+
     def test_historical_posts_stay_visible_idempotently_and_categories_are_isolated(self):
         for service in posts.SOURCES:
             posts.save(service, "source:10", [10], "真实介绍\n\n完整正文 @contact",
@@ -180,6 +203,7 @@ class ServiceIngestTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(temporary.cleanup)
         self.directory = Path(temporary.name)
         self.store = ServiceStore(self.directory / "jobs.sqlite3")
+        self.store.ensure_caption_checks()
         self.addCleanup(self.store.close)
         self.channel = SimpleNamespace(id=2, noforwards=False)
         self.store.initialize(2, 200)
@@ -236,6 +260,42 @@ class ServiceIngestTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(save.call_args.args[2], [10, 11])
         self.assertEqual(save.call_args.args[3], "完整介绍\n\n完整介绍")
         self.assertIsNone(self.store.pending(2, "villas"))
+
+    async def test_caption_recovery_checks_whole_album_and_persists_retry_delay(self):
+        messages = [self.message(10, group=123), self.message(11, group=123)]
+        messages[0].message = ""
+        messages[1].message = "租金：800$\n联系人：测试人 @example_contact"
+        candidate = {"id": 42, "job_key": "2:10,11", "message_ids": "[10, 11]"}
+        reader = SimpleNamespace(get_messages=AsyncMock(return_value=messages))
+        with patch.object(self.store, "request", side_effect=self.immediate), \
+                patch("service_ingest.complete_album", AsyncMock(return_value=messages)), \
+                patch.object(posts, "missing_caption_candidates", return_value=[candidate]), \
+                patch.object(posts, "restore_missing_caption", return_value=True) as restore:
+            await recover_missing_caption(reader, self.channel, "villas", self.store)
+            await recover_missing_caption(reader, self.channel, "villas", self.store)
+        reader.get_messages.assert_awaited_once()
+        restore.assert_called_once_with("villas", 42, "2:10,11", [10, 11], "租金：800$")
+        self.assertGreater(self.store.deadline(), __import__("time").time() + 59)
+        reopened = ServiceStore(self.directory / "jobs.sqlite3")
+        try:
+            self.assertFalse(reopened.caption_due(2, "2:10,11"))
+        finally:
+            reopened.close()
+
+    async def test_caption_recovery_rejects_missing_or_protected_messages(self):
+        candidate = {"id": 42, "job_key": "2:10", "message_ids": "[10]"}
+        for messages in ([None], [self.message(10)]):
+            if messages[0]:
+                messages[0].noforwards = True
+            reader = SimpleNamespace(get_messages=AsyncMock(return_value=messages))
+            with patch.object(self.store, "request", side_effect=self.immediate), \
+                    patch.object(posts, "missing_caption_candidates", return_value=[candidate]), \
+                    patch.object(posts, "restore_missing_caption") as restore, \
+                    patch.object(self.store, "caption_due", return_value=True):
+                with self.assertRaises(ValueError):
+                    await recover_missing_caption(reader, self.channel, "villas", self.store)
+            restore.assert_not_called()
+            self.assertFalse(self.store.caption_due(2, "2:10"))
 
     async def test_protected_or_missing_album_never_downloads_or_publishes(self):
         self.store.enqueue(2, "villas", [10, 11], posts.START_AT.timestamp())
