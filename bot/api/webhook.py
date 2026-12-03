@@ -136,7 +136,8 @@ def _model_photos_read(data, *, detail):
         return jsonify({"error": "此租户入口未开放模特写真"}), 403
     try:
         result = (model_photos.detail(data.get("id")) if detail
-                  else model_photos.catalog(data.get("page", 1), data.get("kind", "all")))
+                  else model_photos.catalog(data.get("page", 1), data.get("kind", "all"),
+                                            query=data.get("query", "")))
         if result is None:
             return jsonify({"error": "写真作品不存在"}), 404
         response = jsonify(result)

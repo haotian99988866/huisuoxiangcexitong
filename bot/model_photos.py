@@ -77,20 +77,30 @@ def serialize(row, *, detail=False):
     return result
 
 
-def catalog(page=1, kind="all"):
+def catalog(page=1, kind="all", *, query=""):
     if type(page) is not int or not 1 <= page <= 10000:
         raise ValueError("页码不合法")
     if not isinstance(kind, str) or kind not in {"all", "photos", "videos"}:
         raise ValueError("写真分类不合法")
-    where = {"all": "", "photos": "WHERE photo_count>0", "videos": "WHERE video_count>0"}[kind]
+    if not isinstance(query, str) or len(query) > 50:
+        raise ValueError("搜索关键词须为不超过50字的文字")
+    query = query.strip()
+    conditions, params = [], []
+    if kind != "all":
+        conditions.append("photo_count>0" if kind == "photos" else "video_count>0")
+    if query:
+        pattern = "%" + query.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
+        conditions.append("(title LIKE %s ESCAPE '!' OR body LIKE %s ESCAPE '!')")
+        params.extend((pattern, pattern))
+    where = "WHERE " + " AND ".join(conditions) if conditions else ""
     conn = get_conn()
     try:
         with conn.cursor() as cur:
-            cur.execute(f"SELECT COUNT(*) AS n FROM model_photo_posts {where}")
+            cur.execute(f"SELECT COUNT(*) AS n FROM model_photo_posts {where}", params)
             total = cur.fetchone()["n"]
             cur.execute(f"SELECT * FROM model_photo_posts {where} "
                         "ORDER BY published_at DESC,message_id DESC LIMIT %s OFFSET %s",
-                        (PAGE_SIZE, (page - 1) * PAGE_SIZE))
+                        [*params, PAGE_SIZE, (page - 1) * PAGE_SIZE])
             rows = cur.fetchall()
         return {"items": [serialize(row) for row in rows], "page": page, "total": total,
                 "has_more": page * PAGE_SIZE < total}

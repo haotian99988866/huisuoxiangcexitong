@@ -44,6 +44,9 @@ class ModelPhotoTests(unittest.TestCase):
             for value in ("other", [], None):
                 with self.assertRaises(ValueError):
                     catalog.catalog(kind=value)
+            for value in (True, [], None, "字" * 51):
+                with self.assertRaises(ValueError):
+                    catalog.catalog(query=value)
             with self.assertRaises(ValueError):
                 catalog.detail(True)
             connect.assert_not_called()
@@ -72,15 +75,17 @@ class ModelPhotoApiTests(unittest.TestCase):
     def test_catalog_filters_errors_and_missing_detail(self):
         with patch.object(catalog, "catalog", return_value={"items": []}) as lookup:
             response = self.client.post("/webhook", json={
-                "action": "get_model_photos", "page": 2, "kind": "photos"})
+                "action": "get_model_photos", "page": 2, "kind": "photos", "query": "自然"})
             self.assertEqual(response.status_code, 200)
             self.assertIn("no-store", response.headers["Cache-Control"])
-            lookup.assert_called_once_with(2, "photos")
+            lookup.assert_called_once_with(2, "photos", query="自然")
         with patch.object(catalog, "detail", return_value=None):
             self.assertEqual(self.client.post("/webhook", json={
                 "action": "get_model_photo", "id": 21}).status_code, 404)
         self.assertEqual(self.client.post("/webhook", json={
             "action": "get_model_photos", "kind": "invalid"}).status_code, 400)
+        self.assertEqual(self.client.post("/webhook", json={
+            "action": "get_model_photos", "query": ["invalid"]}).status_code, 400)
         with patch.object(catalog, "catalog", side_effect=pymysql.OperationalError("offline")):
             self.assertEqual(self.client.post("/webhook", json={
                 "action": "get_model_photos"}).status_code, 503)
@@ -244,3 +249,25 @@ class ModelDatabaseTests(unittest.TestCase):
         self.assertIsNone(catalog.media_path(22, 0))
         self.assertIsNone(catalog.media_path(21, 1))
         self.assertEqual(catalog.media_path(21, 0).name, "21-photo.jpg")
+
+    def test_search_matches_title_or_body_with_filters_and_pagination(self):
+        catalog.ensure_tables()
+        photo = [{"type": "photo", "message_id": 101, "file": "101-photo.jpg"}]
+        video = [{"type": "video", "message_id": 102, "duration": 30}]
+        catalog.save(101, "自然光作品", "室内人像", photo, datetime(2026, 12, 3))
+        catalog.save(102, "影像作品", "自然光下的镜头", video, datetime(2026, 12, 3))
+        catalog.save(103, "符号%_!作品", "特殊关键词", photo, datetime(2026, 12, 3))
+        with patch.object(catalog, "PAGE_SIZE", 1):
+            first = catalog.catalog(query=" 自然光 ")
+            second = catalog.catalog(page=2, query="自然光")
+        self.assertEqual(first["total"], 2)
+        self.assertTrue(first["has_more"])
+        self.assertEqual(first["items"][0]["id"], 102)
+        self.assertEqual(second["items"][0]["id"], 101)
+        self.assertFalse(second["has_more"])
+        self.assertEqual(catalog.catalog(kind="photos", query="自然光")["items"][0]["id"], 101)
+        self.assertEqual(catalog.catalog(kind="videos", query="自然光")["items"][0]["id"], 102)
+        self.assertEqual(catalog.catalog(query="%_!")["total"], 1)
+        self.assertEqual(catalog.catalog(query="' OR 1=1 --")["total"], 0)
+        self.assertEqual(catalog.catalog(query="不存在的名字")["total"], 0)
+        self.assertEqual(catalog.catalog(query="   "), catalog.catalog())
