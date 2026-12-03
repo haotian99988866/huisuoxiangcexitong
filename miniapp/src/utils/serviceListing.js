@@ -1,5 +1,10 @@
 export const listingText = value => (value || '').replace(/#\s*/g, '').trim()
 
+export function splitPriceFloor(value) {
+  const match = value.match(/^((?:\$\s*\d+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?\s*(?:\$|USD|美元|美金)))\s+(\d+\s*楼)$/i)
+  return match ? { price: match[1], floor: match[2] } : { price: value, floor: '' }
+}
+
 export function listingValue(item, ...labels) {
   const attributes = item.attributes || []
   for (const label of labels) {

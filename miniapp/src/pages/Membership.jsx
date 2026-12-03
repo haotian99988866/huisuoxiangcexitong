@@ -145,7 +145,7 @@ export default function Membership() {
     {contactRequestSent && <p className="membership-notice" role="status">
       余额不足申请已提交，系统正在通知昊天；没有扣除余额。请留意机器人私聊消息，昊天会通过机器人联系你确认付款和办理。
     </p>}
-    {!account ? <AccountAccess loading={loading} /> : <>
+    {!account ? <AccountAccess loading={loading} startParam="membership" /> : <>
       {attention && <p className="membership-notice" role="status">
         你有一笔开通结果待核实的订单，请勿重复购买。<Link to={`/orders/${attention.order_id}`}>查看订单</Link>
       </p>}

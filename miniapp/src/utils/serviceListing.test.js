@@ -1,6 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { listingInfo, listingValue } from './serviceListing.js'
+import { listingInfo, listingValue, splitPriceFloor } from './serviceListing.js'
+
+test('a clearly separated floor is displayed apart from its source price', () => {
+  assert.deepEqual(splitPriceFloor('350$ 8楼'), { price: '350$', floor: '8楼' })
+  assert.deepEqual(splitPriceFloor('350$ 8楼 400$'), { price: '350$ 8楼 400$', floor: '' })
+  assert.deepEqual(splitPriceFloor('350 8楼'), { price: '350 8楼', floor: '' })
+})
 
 test('housing summaries use explicit fields without inventing area or monthly units', () => {
   const item = { title: '地址：TL社区', attributes: [

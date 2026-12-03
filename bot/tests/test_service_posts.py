@@ -16,6 +16,21 @@ from service_ingest import ServiceStore, collect, download_post_media, recover_m
 
 
 class ServiceContactTests(unittest.TestCase):
+    def test_filters_only_use_clean_unambiguous_explicit_fields(self):
+        body = "位置：星汇\n户型：两房\n租金：350$ 8楼\n联系人：秘密联系人"
+        def matches(**kwargs):
+            return posts._matches(body, posts._filters(
+                kwargs.get("query", ""), kwargs.get("layout", ""), kwargs.get("transaction", "all"),
+                kwargs.get("min_price", ""), kwargs.get("max_price", ""), kwargs.get("price_status", "all")))
+        self.assertTrue(matches(query="星汇", layout="两房", min_price="300", max_price="400"))
+        self.assertFalse(matches(query="秘密联系人"))
+        self.assertFalse(matches(min_price="351"))
+        filters = posts._filters("", "", "rent", "100", "500", "all")
+        self.assertFalse(posts._matches("出租：议价\n出售：300$", filters))
+        self.assertFalse(posts._matches("租金：300$\n租金：400$", filters))
+        self.assertFalse(posts._matches("租金：300-400$", filters))
+        self.assertTrue(posts._matches("租金：300-400$", posts._filters("", "", "all", "", "", "unknown")))
+
     def test_extracts_labeled_sale_monthly_rent_and_khmer_price(self):
         body = ("车型：法拉利 488\n出售：178000$ 金边 现车\n"
                 "月租：5000$ 出售：85000$金边 现车\n"
@@ -178,6 +193,37 @@ class ServicePostTests(unittest.TestCase):
                 self.assertLogs("api_server", level="ERROR"):
             response = client.post("/webhook", json={"action": "get_service_posts", "category": "villas"})
             self.assertEqual(response.status_code, 503)
+
+    def test_filter_covers_all_pages_and_api_validates_input(self):
+        for index in range(42):
+            body = f"位置：{'星汇' if index % 2 == 0 else '其他'}\n户型：两房\n租金：350$ 8楼"
+            posts.save("apartments", f"search:{index}", [index], body, [], posts.START_AT + timedelta(seconds=index))
+        first = posts.catalog("apartments", query="星汇", layout="两房", min_price="300", max_price="400")
+        second = posts.catalog("apartments", 2, query="星汇", layout="两房", min_price="300", max_price="400")
+        self.assertEqual((first["total"], first["pages"], len(first["items"]), len(second["items"])), (21, 2, 20, 1))
+        self.assertEqual(posts.catalog("apartments", 999, query="星汇")["items"][0]["id"], second["items"][0]["id"])
+        client = api_server.app.test_client()
+        response = client.post("/webhook", json={"action": "get_service_posts", "category": "apartments", "query": "星汇"})
+        self.assertEqual(response.json["total"], 21)
+        for extra in ({"query": []}, {"min_price": "1 OR 1=1"}, {"min_price": "500", "max_price": "100"},
+                      {"transaction": "sale"}, {"price_status": "unknown", "max_price": "300"}):
+            response = client.post("/webhook", json={"action": "get_service_posts", "category": "apartments", **extra})
+            self.assertEqual(response.status_code, 400)
+
+    def test_filter_crosses_internal_scan_batches(self):
+        conn = posts.get_conn()
+        try:
+            with conn.cursor() as cur:
+                cur.executemany("""INSERT INTO service_posts
+                    (category,job_key,message_ids,body,media,published_at,enabled)
+                    VALUES ('villas',%s,'[]',%s,'[]',%s,1)""",
+                    [(f"batch:{index}", "户型：两房\n租金：350$", posts.START_AT.replace(tzinfo=None))
+                     for index in range(205)])
+            conn.commit()
+        finally:
+            conn.close()
+        result = posts.catalog("villas", 999, layout="两房")
+        self.assertEqual((result["total"], result["pages"], result["page"], len(result["items"])), (205, 11, 11, 5))
 
     def test_service_video_range_and_missing_media(self):
         client = api_server.app.test_client()

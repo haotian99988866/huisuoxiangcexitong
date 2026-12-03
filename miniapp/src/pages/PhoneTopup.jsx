@@ -172,7 +172,7 @@ export default function PhoneTopup() {
     {contactRequestSent && <p className="membership-notice" role="status">
       余额不足申请已提交，系统正在通知昊天；没有扣除余额。请留意机器人私聊消息，昊天会通过机器人联系你确认付款和办理。
     </p>}
-    {!account ? <AccountAccess loading={loading} /> : <>
+    {!account ? <AccountAccess loading={loading} startParam="phone" /> : <>
       {attention && <p className="membership-notice">你有一笔代充结果待核实订单，请勿重复下单。
         <Link to={`/orders/${attention.order_id}`}>查看订单</Link></p>}
       <section className="membership-panel">
@@ -184,7 +184,7 @@ export default function PhoneTopup() {
           <label>话费金额<input type="number" inputMode="decimal" min="5" max="100" step="0.01"
             required value={amount} disabled={!ready || busy || Boolean(pending)}
             onChange={event => setAmount(event.target.value)} /></label>
-          <p>话费 $5–$100 · 每单手续费 $1</p>
+          <p>话费 $5–$100 · 每单手续费 {fee === null ? '读取中…' : `$${money(fee)}`}</p>
           <div className="membership-row"><span>合计</span><strong>{total === null ? '—' : `$${money(total)}`}</strong></div>
           <p>可用余额：${money(account.balance)}</p>
           {!catalog && !error && <p role="status">正在读取服务状态…</p>}

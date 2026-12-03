@@ -143,3 +143,6 @@
 @media (prefers-reduced-motion: reduce) {
   .news-skeleton span { animation: none; }
 }
+.news-region-filter { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 14px; color: #64736c; font-size: 13px; }
+.news-region-filter select { min-height: 44px; padding: 8px 12px; border: 1px solid #dce7e1; border-radius: 10px; background: #fff; color: #23342e; font: inherit; }
+.news-region-filter small { flex-basis: 100%; color: #76867e; font-size: 11px; }

@@ -76,7 +76,7 @@ def _get_venue_recommendations(data):
 
 def _get_announcements(data):
     try:
-        result = announcements.catalog(data.get("page", 1))
+        result = announcements.catalog(data.get("page", 1), region=data.get("region", "all"))
         if result is None:
             return jsonify({"error": "公告不存在或已下架"}), 404
         response = jsonify(result)
@@ -117,7 +117,10 @@ def _get_service_post(data):
 def _service_read(data, *, detail):
     try:
         result = (service_posts.detail(data.get("category"), data.get("id")) if detail
-                  else service_posts.catalog(data.get("category"), data.get("page", 1)))
+                  else service_posts.catalog(data.get("category"), data.get("page", 1),
+                      query=data.get("query", ""), layout=data.get("layout", ""),
+                      transaction=data.get("transaction", "all"), min_price=data.get("min_price", ""),
+                      max_price=data.get("max_price", ""), price_status=data.get("price_status", "all")))
         if result is None:
             return jsonify({"error": "服务消息不存在或已下架"}), 404
         response = jsonify(result)

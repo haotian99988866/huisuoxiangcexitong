@@ -2,7 +2,9 @@
 import json
 import re
 import unicodedata
+from collections import deque
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 
 from announcements import local_media_path as announcement_media_path, serialize as serialize_announcement
 from db import get_conn
@@ -35,6 +37,8 @@ LISTING_FIELD = re.compile(
 )
 INLINE_PRICE_FIELD = re.compile(r"\s+(?=(?:月租|租金|出租|售价|出售|价格)\s*[:：])")
 KHMER_PRICE = re.compile(r"^[^\w]*តម្លៃ\s*[:：]?\s*([0-9][0-9,.]*\s*(?:[$€£¥]|USD|KHR|VND))", re.IGNORECASE)
+PRICE_LABELS = {"租金", "月租", "出租", "售价", "出售", "价格"}
+USD_PRICE = re.compile(r"^\s*(?:(?:\$\s*(\d+(?:\.\d{1,2})?))|(\d+(?:\.\d{1,2})?)\s*(?:\$|USD|美元|美金))(?=$|[\s，,。；;])", re.IGNORECASE)
 
 
 def clean_body(text, entities=()):
@@ -206,13 +210,96 @@ def clean_existing():
         conn.close()
 
 
-def catalog(service, page=1):
+def _filters(query, layout, transaction, min_price, max_price, price_status):
+    for value in (query, layout):
+        if not isinstance(value, str) or len(value) > 80:
+            raise ValueError("搜索内容不能超过80个字符")
+    if transaction not in ("all", "rent", "sale", "unknown") or price_status not in ("all", "unknown"):
+        raise ValueError("筛选条件无效")
+    prices = []
+    for value in (min_price, max_price):
+        if not isinstance(value, str) or (value and not re.fullmatch(r"\d{1,8}(?:\.\d{1,2})?", value)):
+            raise ValueError("请输入有效的美元金额")
+        prices.append(Decimal(value) if value else None)
+    if prices[0] is not None and prices[1] is not None and prices[0] > prices[1]:
+        raise ValueError("最低价格不能高于最高价格")
+    if price_status == "unknown" and any(value is not None for value in prices):
+        raise ValueError("未明确报价不能与价格区间同时筛选")
+    return query.strip().casefold(), layout.strip().casefold(), transaction, *prices, price_status
+
+
+def _matches(body, filters):
+    query, layout, transaction, minimum, maximum, price_status = filters
+    body = clean_body(body)
+    if query and query not in body.casefold():
+        return False
+    attributes = listing_attributes(body)
+    if layout and not any(layout in field["value"].casefold() for field in attributes if field["label"] == "户型"):
+        return False
+    labels = {field["label"] for field in attributes}
+    kinds = ({"rent"} if labels & {"租金", "月租", "出租"} else set()) | ({"sale"} if labels & {"售价", "出售"} else set())
+    if transaction != "all" and (transaction not in kinds if transaction != "unknown" else bool(kinds)):
+        return False
+    values = {}
+    for field in attributes:
+        if field["label"] in PRICE_LABELS:
+            values.setdefault(field["label"], set()).add(field["value"])
+    amounts = []
+    for label, entries in values.items():
+        if transaction == "rent" and label not in {"租金", "月租", "出租"}:
+            continue
+        if transaction == "sale" and label not in {"售价", "出售"}:
+            continue
+        if len(entries) != 1:
+            continue
+        value = next(iter(entries))
+        match = USD_PRICE.match(value)
+        if match and not re.search(r"\d", re.sub(r"\d+\s*楼", "", value[match.end():])):
+            amounts.append(Decimal(match[1] or match[2]))
+    if price_status == "unknown":
+        return not amounts
+    if minimum is not None or maximum is not None:
+        return any((minimum is None or amount >= minimum) and (maximum is None or amount <= maximum) for amount in amounts)
+    return True
+
+
+def catalog(service, page=1, *, query="", layout="", transaction="all", min_price="", max_price="", price_status="all"):
     category(service)
     if type(page) is not int or not 1 <= page <= 100000:
         raise ValueError("请输入有效页码")
+    filters = _filters(query, layout, transaction, min_price, max_price, price_status)
+    if service == "rentals" and filters[1] or service != "rentals" and transaction != "all":
+        raise ValueError("此分类不支持该筛选条件")
     conn = get_conn()
     try:
         with conn.cursor() as cur:
+            if any((filters[0], filters[1], transaction != "all", min_price, max_price, price_status != "all")):
+                total, offset, selected = 0, 0, []
+                last = deque(maxlen=20)
+                while True:
+                    cur.execute("""SELECT id,body FROM service_posts WHERE category=%s AND enabled=1
+                        ORDER BY published_at DESC,id DESC LIMIT 200 OFFSET %s""", (service, offset))
+                    rows = cur.fetchall()
+                    for row in rows:
+                        if _matches(row["body"], filters):
+                            if (page - 1) * 20 <= total < page * 20:
+                                selected.append(row["id"])
+                            last.append(row["id"])
+                            total += 1
+                    if len(rows) < 200:
+                        break
+                    offset += len(rows)
+                pages = max(1, (total + 19) // 20)
+                if page > pages:
+                    page = pages
+                    selected = list(last)[-(total % 20 or 20):] if total else []
+                if not selected:
+                    return {"items": [], "page": page, "pages": pages, "total": total}
+                placeholders = ",".join(["%s"] * len(selected))
+                cur.execute(f"""SELECT * FROM service_posts WHERE category=%s AND enabled=1 AND id IN ({placeholders})
+                    ORDER BY published_at DESC,id DESC""", (service, *selected))
+                return {"items": [serialize(row) for row in cur.fetchall()],
+                        "page": page, "pages": pages, "total": total}
             cur.execute("SELECT COUNT(*) AS total FROM service_posts WHERE category=%s AND enabled=1",
                         (service,))
             total = cur.fetchone()["total"]

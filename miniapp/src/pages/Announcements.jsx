@@ -20,6 +20,8 @@ const fullDateText = value => new Date(value).toLocaleString('zh-CN', {
   year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
 })
 const imageUrl = item => mediaUrl(`${API_BASE_URL}${item.url}`)
+const serviceFilterNames = ['query', 'layout', 'transaction', 'min_price', 'max_price', 'price_status']
+let listSnapshot = null
 
 function NewsIcon({ name, ...props }) {
   const paths = {
@@ -47,9 +49,17 @@ export default function Announcements({ service = null }) {
   const listAction = service ? 'get_service_posts' : 'get_announcements'
   const detailAction = service ? 'get_service_post' : 'get_announcement'
   const categoryFields = service ? { category: service.key } : {}
-  const historyPath = `${basePath}?page=${requestedPage}`
-  const requestKey = `${basePath}:${id ? `detail:${id}` : `list:${requestedPage}`}`
-  const scrollKey = `${basePath}:list:${requestedPage}`
+  const filterParams = new URLSearchParams()
+  for (const name of service ? serviceFilterNames : ['region']) {
+    const value = params.get(name)
+    if (value) filterParams.set(name, value)
+  }
+  const filterString = filterParams.toString()
+  const filterFields = Object.fromEntries(filterParams)
+  const historyPath = `${basePath}?page=${requestedPage}${filterString ? `&${filterString}` : ''}`
+  const tenantKey = getTenant()?.slug || 'main'
+  const requestKey = `${tenantKey}:${basePath}:${id ? `detail:${id}` : `list:${requestedPage}`}:${filterString}`
+  const scrollKey = `${tenantKey}:${basePath}:list:${requestedPage}:${filterString}`
   const [loaded, setLoaded] = useState({ key: '', data: null, error: '' })
   const [moreItems, setMoreItems] = useState([])
   const [moreState, setMoreState] = useState({ busy: false, error: '' })
@@ -80,10 +90,16 @@ export default function Announcements({ service = null }) {
     moreRequest.current = null
     setMoreItems([])
     setMoreState({ busy: false, error: '' })
+    if (service && !id && listSnapshot?.key === requestKey) {
+      setLoaded({ key: requestKey, data: listSnapshot.data, error: '' })
+      setMoreItems(listSnapshot.moreItems)
+      listSnapshot = null
+      return () => { controller.abort() }
+    }
     setLoaded({ key: requestKey, data: null, error: '' })
     const timer = setTimeout(() => controller.abort(), 15000)
     requestAnnouncements(id ? detailAction : listAction,
-      { ...categoryFields, ...(id ? { id: Number(id) } : { page: requestedPage }) }, controller.signal)
+      { ...categoryFields, ...(id ? { id: Number(id) } : { page: requestedPage, ...filterFields }) }, controller.signal)
       .then(value => { if (active) setLoaded({ key: requestKey, data: value, error: '' }) }).catch(failure => {
         if (!active) return
         console.error('[Announcements]', failure)
@@ -105,7 +121,7 @@ export default function Announcements({ service = null }) {
     setMoreState({ busy: true, error: '' })
     try {
       const page = result.page + 1
-      const next = await requestAnnouncements(listAction, { ...categoryFields, page }, controller.signal)
+      const next = await requestAnnouncements(listAction, { ...categoryFields, page, ...filterFields }, controller.signal)
       if (controller.signal.aborted) return
       setMoreItems(items => [...items, ...next.items])
       setLoaded(current => current.key === requestKey && current.data
@@ -125,7 +141,13 @@ export default function Announcements({ service = null }) {
   const openPhoto = item => setViewer(photos.indexOf(item))
   if (service) return <ServiceFeedView service={service} detailId={id} data={result} items={feedItems}
     page={requestedPage} listPath={historyPath} scrollKey={scrollKey} allowed={allowed} error={error}
-    onBack={goBack} onRefresh={() => setAttempt(value => value + 1)} onOpenPhoto={openPhoto}
+    filters={filterFields} onFilter={values => {
+      const next = new URLSearchParams()
+      for (const [name, value] of Object.entries(values)) if (value && value !== 'all') next.set(name, value)
+      setParams(next)
+      window.scrollTo(0, 0)
+    }} onOpenListing={() => { listSnapshot = { key: requestKey, data: result, moreItems } }}
+    onBack={goBack} onRefresh={() => { listSnapshot = null; setAttempt(value => value + 1) }} onOpenPhoto={openPhoto}
     fontSize={fontSize} onFontSize={() => setFontSize(value => value === 20 ? 16 : value + 2)}
     loadMore={{ hasMore, ...moreState, onLoad: loadMore }} Cover={NewsCover} Media={AnnouncementMedia}>
     {viewer !== null && <PhotoViewer key={id} photos={photos} initialIndex={viewer} onClose={() => setViewer(null)} />}
@@ -148,6 +170,21 @@ export default function Announcements({ service = null }) {
       </div>
       {id && <ReadingProgress articleId={id} ready={Boolean(result)} />}
     </div>
+    {!id && allowed && <div className="news-region-filter">
+      <label htmlFor="news-region">地区</label>
+      <select id="news-region" value={filterFields.region || 'all'} onChange={event => {
+        const next = new URLSearchParams()
+        if (event.target.value !== 'all') next.set('region', event.target.value)
+        setParams(next)
+        window.scrollTo(0, 0)
+      }}>
+        <option value="all">全部地区</option>
+        {['柬埔寨', '泰国', '越南', '老挝', '缅甸', '菲律宾', '马来西亚', '新加坡', '印度尼西亚', '文莱', '东帝汶'].map(region =>
+          <option key={region} value={region}>{region}</option>)}
+        <option value="unknown">未标注地区</option>
+      </select>
+      <small>按标题地区标签筛选，未标注不代表没有地区。</small>
+    </div>}
     {allowed && !service && <div className="news-subscription">
       <span>新资讯，机器人及时提醒<span>主动订阅 · 随时取消</span></span>
       <button type="button" onClick={() => openTelegramLink(`https://t.me/haotianzhaopian_bot?start=news${getTenant()?.slug ? `_${getTenant().slug}` : ''}`)}>订阅 / 管理</button>
@@ -180,9 +217,10 @@ export default function Announcements({ service = null }) {
               <button className="news-text-button" onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}><NewsIcon name="up" />回到顶部</button>
             </footer>
           </> : <>
-            {!feedItems.length ? <EmptyState>新的动态，敬请期待。频道消息收录后会出现在这里。</EmptyState>
+            {!feedItems.length ? <EmptyState>{filterFields.region ? '该地区暂无带对应标签的资讯，请尝试其他地区。' : '新的动态，敬请期待。频道消息收录后会出现在这里。'}</EmptyState>
               : <div className="news-feed">{feedItems.map((item, index) => <Link className={`news-feed-item${!item.cover ? ' news-text-only' : ''}`} key={item.id}
-                onClick={() => rememberModuleScroll(scrollKey)} to={tenantPath(`${basePath}/${item.id}?page=${requestedPage}`)}>
+                onClick={() => rememberModuleScroll(scrollKey)}
+                to={tenantPath(`${basePath}/${item.id}${historyPath.slice(basePath.length)}`)}>
                 <div className="news-feed-copy">
                   <div className="news-feed-kicker">{result.page === 1 && index === 0 && <span className="news-latest">最新</span>}<span>{item.category}</span></div>
                   <h3>{item.title}</h3>

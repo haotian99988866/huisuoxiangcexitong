@@ -50,6 +50,7 @@ export default function Hotels() {
             loading="lazy" onError={() => setFailedImages(current => new Set([...current, hotel.image_url]))} />}
         <div className="hotel-card-body"><h2>{hotel.name}</h2>
           <p>前台 Telegram：@{hotel.telegram_username}</p>
+          <p>区域未提供，请查看地图 · 资料更新于 {new Date(hotel.updated_at).toLocaleDateString('zh-CN')}</p>
           <div className="hotel-card-actions">
             <a href={hotel.map_url} target="_blank" rel="noopener noreferrer"><ModuleIcon name="location" />查看地图</a>
             <button type="button" onClick={() => openTelegramLink(`https://t.me/${hotel.telegram_username}`)}>

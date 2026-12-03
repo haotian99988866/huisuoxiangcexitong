@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { API_BASE_URL } from '../utils/twa'
 import { requestMusic } from '../utils/music'
-import { musicArtist, musicPlaybackError, nextTrack, prioritizeTrack, trackTapAction } from '../utils/musicPlayback'
+import { musicArtist, musicDisplayTitle, musicPlaybackError, nextTrack, prioritizeTrack, trackTapAction } from '../utils/musicPlayback'
 import { bindMusicMediaSession, updateMusicMediaPosition } from '../utils/musicMediaSession'
 import './MusicPlayer.css'
 import MusicIcon from './MusicIcon'
@@ -397,7 +397,7 @@ export default function MusicPlayer({ children }) {
         <aside className="music-mini" aria-label="迷你音乐播放器">
           <div className="music-mini-progress" aria-hidden="true"><span style={{ width: `${duration ? Math.min(100, position / duration * 100) : 0}%` }} /></div>
           <button type="button" className="music-mini-title" aria-label="展开完整播放器" onClick={() => openPlayer()}>
-            <strong>{current.title}</strong><small>{musicArtist(current.artist)} · {waiting ? '正在缓冲' : playing ? '正在播放' : '已暂停'}</small>
+            <strong title={current.title}>{musicDisplayTitle(current.title)}</strong><small>{musicArtist(current.artist)} · {waiting ? '正在缓冲' : playing ? '正在播放' : '已暂停'}</small>
           </button>
           <button type="button" className="music-icon-button" onClick={toggle} aria-label={waiting ? '取消缓冲音乐' : playing ? '暂停音乐' : '播放音乐'}>
             {waiting ? <span className="music-buffer-spinner" aria-hidden="true" /> : <MusicIcon name={playing ? 'pause' : 'play'} />}

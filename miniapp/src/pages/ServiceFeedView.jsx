@@ -6,7 +6,7 @@ import { API_BASE_URL, hasTelegramBackButton } from '../utils/twa'
 import { mediaUrl } from '../utils/tenant'
 import { rememberModuleScroll } from '../utils/moduleState'
 import { serviceFeeds } from '../utils/modules'
-import { listingInfo, listingText } from '../utils/serviceListing'
+import { listingInfo, listingText, splitPriceFloor } from '../utils/serviceListing'
 import './ServiceFeedView.css'
 
 const mediaSrc = item => mediaUrl(`${API_BASE_URL}${item.url}`)
@@ -21,8 +21,8 @@ function Arrow({ next = false }) {
 }
 
 export default function ServiceFeedView({
-  service, detailId, data, items, page, listPath, scrollKey, allowed, error,
-  onBack, onRefresh, onOpenPhoto, fontSize, onFontSize, loadMore, Cover, Media, children,
+  service, detailId, data, items, listPath, scrollKey, allowed, error,
+  filters, onFilter, onOpenListing, onBack, onRefresh, onOpenPhoto, fontSize, onFontSize, loadMore, Cover, Media, children,
 }) {
   const vehicles = service.key === 'rentals'
   const kind = vehicles ? '车辆' : '房源'
@@ -44,6 +44,7 @@ export default function ServiceFeedView({
         </Link>)}
       </nav>}
     </header>
+    {!detailId && allowed && <ServiceFilters key={`${service.key}:${JSON.stringify(filters)}`} vehicles={vehicles} filters={filters} onFilter={onFilter} />}
     {!allowed ? <section className="sf-state" role="alert"><h2>此入口暂未开放该服务</h2></section>
       : error ? <section className="sf-state" role="alert"><h2>暂时无法加载</h2><p>{error}</p><button className="sf-primary" onClick={onRefresh}>重新加载</button></section>
         : !data ? <div className="sf-skeleton" role="status" aria-label={`正在加载${kind}`}>
@@ -56,7 +57,7 @@ export default function ServiceFeedView({
               <h1>{info.title}</h1>
               {info.location && <p className="sf-location"><ModuleIcon name="location" />{info.location}</p>}
               <Price info={info} />
-              <p className="sf-history-note">历史频道资料，不代表当前仍可租。</p>
+              <p className="sf-history-note">历史频道资料，价格及{vehicles ? '交易状态' : '可租状态'}需核实。</p>
             </section>
             {data.attributes?.length > 0 && <section className="sf-section">
               <h2>{vehicles ? '车辆信息' : '房源信息'}</h2>
@@ -69,26 +70,55 @@ export default function ServiceFeedView({
             </section>}
             <Link className="sf-return" to={listPath}>返回{kind}列表<Arrow next /></Link>
           </article> : <>
-            <div className="sf-list-meta"><strong>全部{kind}<span>{data.total} 条</span></strong><span>按发布时间更新</span></div>
-            {!items.length ? <section className="sf-state"><ModuleIcon name={service.icon} /><h2>暂无{kind}资料</h2><p>频道消息收录后会显示在这里。</p></section>
+            <div className="sf-list-meta"><strong>{Object.keys(filters).length ? '筛选结果' : `全部${kind}`}<span>{data.total} 条</span></strong><span>按发布时间更新</span></div>
+            <p className="sf-list-warning">历史资料，价格及{vehicles ? '交易状态' : '可租状态'}需核实。</p>
+            {!items.length ? <section className="sf-state"><ModuleIcon name={service.icon} /><h2>暂无符合条件的{kind}资料</h2><p>请调整筛选条件，或稍后再试。</p></section>
               : <div className="sf-feed">{items.map(item => <ListingCard key={item.id} item={item} vehicles={vehicles}
-                path={`${service.path}/${item.id}?page=${page}`} scrollKey={scrollKey} Cover={Cover} />)}</div>}
+                path={`${service.path}/${item.id}${listPath.slice(service.path.length)}`} scrollKey={scrollKey} onOpenListing={onOpenListing} Cover={Cover} />)}</div>}
             {items.length > 0 && <LoadMore {...loadMore} />}
-            <p className="sf-list-note">信息来自频道历史收录，价格及可租状态以实际核实为准。</p>
+            <p className="sf-list-note">信息来自频道历史收录，请以实际核实为准。</p>
           </>}
     {children}
   </main>
 }
 
+function ServiceFilters({ vehicles, filters, onFilter }) {
+  const [values, setValues] = useState({ query: '', layout: '', transaction: 'all', min_price: '', max_price: '', price_status: 'all', ...filters })
+  const update = event => setValues(current => ({ ...current, [event.target.name]: event.target.value }))
+  return <form className="sf-filters" onSubmit={event => { event.preventDefault(); onFilter(values) }}>
+    <div className="sf-search"><input name="query" value={values.query} onChange={update} maxLength={80}
+      placeholder={vehicles ? '搜索车型、地点或关键词' : '搜索位置、户型或关键词'} aria-label="搜索全部资料" />
+      <button type="submit">搜索</button></div>
+    <details open={Object.keys(filters).some(name => name !== 'query')}>
+      <summary>更多筛选</summary>
+      <div className="sf-filter-grid">
+        {vehicles ? <label>交易类型<select name="transaction" value={values.transaction} onChange={update}>
+          <option value="all">全部</option><option value="rent">出租</option><option value="sale">出售</option><option value="unknown">未标明</option>
+        </select></label> : <label>户型<input name="layout" value={values.layout} onChange={update} maxLength={80} placeholder="例如：两房" /></label>}
+        <label>报价状态<select name="price_status" value={values.price_status} onChange={event => {
+          update(event)
+          if (event.target.value === 'unknown') setValues(current => ({ ...current, min_price: '', max_price: '' }))
+        }}><option value="all">全部</option><option value="unknown">未明确美元报价</option></select></label>
+        <label>最低美元<input name="min_price" value={values.min_price} onChange={update} inputMode="decimal" pattern="[0-9]{1,8}(\.[0-9]{1,2})?" disabled={values.price_status === 'unknown'} placeholder="不限" /></label>
+        <label>最高美元<input name="max_price" value={values.max_price} onChange={update} inputMode="decimal" pattern="[0-9]{1,8}(\.[0-9]{1,2})?" disabled={values.price_status === 'unknown'} placeholder="不限" /></label>
+      </div>
+      <p>仅比较原文明确的美元金额，不区分租期；有冲突或不明确的报价不参与金额筛选。</p>
+      <div className="sf-filter-actions"><button type="button" onClick={() => onFilter({})}>清除筛选</button><button type="submit">应用筛选</button></div>
+    </details>
+  </form>
+}
+
 function Price({ info }) {
-  return <div className="sf-price">{info.prices.length ? info.prices.map(({ label, value }) =>
-    <div className="sf-price-item" key={label}><strong>{value}</strong><span>{label} · 原文报价</span></div>)
+  return <div className="sf-price">{info.prices.length ? info.prices.map(({ label, value }) => {
+    const { price, floor } = splitPriceFloor(value)
+    return <div className="sf-price-item" key={label}><strong>{price}</strong><span>{label} · 原文报价{floor ? ` · ${floor}` : ''}</span></div>
+  })
     : <span className="sf-price-missing">暂未提取到报价</span>}</div>
 }
 
-function ListingCard({ item, vehicles, path, scrollKey, Cover }) {
+function ListingCard({ item, vehicles, path, scrollKey, onOpenListing, Cover }) {
   const info = listingInfo(item, vehicles)
-  return <Link className={`sf-card${!item.cover ? ' sf-card-no-media' : ''}`} to={path} onClick={() => rememberModuleScroll(scrollKey)}>
+  return <Link className={`sf-card${!item.cover ? ' sf-card-no-media' : ''}`} to={path} onClick={() => { rememberModuleScroll(scrollKey); onOpenListing() }}>
     {item.cover && <div className="sf-card-cover"><Cover item={item.cover} count={item.media_count} /></div>}
     <div className="sf-card-copy">
       <h2>{info.title}</h2>

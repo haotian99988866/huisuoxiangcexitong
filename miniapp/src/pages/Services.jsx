@@ -17,24 +17,23 @@ export default function Services() {
       <h1>服务中心</h1>
     </header></AccountHeader>
     <p className="consumption-intro">住宿、租车、娱乐、资讯与充值服务，一站直达</p>
-    <section className="membership-panel service-quick-grid" aria-label="全部服务">
-      {[
-        ['movies', '观影', '/movies'],
-        ['shortDramas', '短剧', '/short-dramas'],
+    {[
+      ['影音娱乐', [
+        ['movies', '观影', '/movies'], ['shortDramas', '短剧', '/short-dramas'],
         ...(!isTenantEntry() ? [['adultVideos', '成人观影', '/services/adult'], ['modelPhotos', '模特写真', '/model-photos']] : []),
         ['music', '音乐', '/music'],
-        ['hotels', '酒店', '/hotels'],
-        ...serviceFeeds.map(item => [item.icon, item.label, item.path]),
-        ['news', '东南亚大事件', '/announcements'],
-        ['subscriptions', '订阅', '/subscriptions'],
-        ['membership', '会员', '/membership'],
-        ['phone', '话费', '/phone-topup'],
-      ].map(([icon, label, path]) => (
-        <Link key={path} to={path}>
+      ]],
+      ['生活服务', [['hotels', '酒店', '/hotels'], ...serviceFeeds.map(item => [item.icon, item.label, item.path])]],
+      ['资讯提醒', [['news', '东南亚大事件', '/announcements'], ['subscriptions', '消息订阅', '/subscriptions']]],
+      ['充值服务', [['membership', 'Telegram会员', '/membership'], ['phone', '柬埔寨话费', '/phone-topup']]],
+    ].map(([title, items]) => <section key={title} className="service-group" aria-label={title}>
+      <h2>{title}</h2>
+      <div className="membership-panel service-quick-grid">
+        {items.map(([icon, label, path]) => <Link key={path} to={path}>
           <ModuleIcon name={icon} />
           <span className={label.length > 2 ? 'service-long-label' : undefined}>{label}</span>
-        </Link>
-      ))}
-    </section>
+        </Link>)}
+      </div>
+    </section>)}
   </main>
 }

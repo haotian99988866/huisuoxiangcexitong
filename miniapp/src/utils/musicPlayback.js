@@ -12,6 +12,7 @@ export function nextTrack(queue, currentId, direction, mode, random = Math.rando
 export const playlistLink = token => `https://t.me/haotianzhaopian_bot?startapp=playlist_${token}`
 
 export const musicArtist = artist => !artist || ['<unknown>', 'unknown'].includes(artist.toLowerCase()) ? '未知歌手' : artist
+export const musicDisplayTitle = title => title.replace(/\s*[（(]SYNChina[·•]\d+[）)]\s*$/i, '').trim() || title
 
 export function musicPlaybackError(code, status) {
   if (status === 404) return '歌曲不存在或已下架，请选择其他歌曲。'

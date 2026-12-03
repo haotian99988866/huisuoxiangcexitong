@@ -148,6 +148,8 @@
 .services-page .service-product h3 { font-size: 18px; margin: 0 0 4px; line-height: 1.4; }
 .services-page .service-product p { font-size: 12px; margin: 0 0 8px; line-height: 1.6; overflow-wrap: anywhere; }
 .services-page .service-product strong { font-size: 19px; margin: 0; }
+.service-group h2 { margin: 18px 2px 8px; font-size: 14px; color: var(--ink-muted); }
+.service-group .membership-panel { margin-bottom: 0; }
 .service-quick-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

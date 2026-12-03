@@ -13,6 +13,35 @@ from tests.test_tenants import config
 
 
 class AnnouncementTests(unittest.TestCase):
+    def test_region_uses_only_explicit_first_line_tags(self):
+        self.assertEqual(announcements.tagged_regions("【#泰国新闻】标题 #印尼\n内容"), {"泰国", "印度尼西亚"})
+        self.assertEqual(announcements.tagged_regions("泰国游客前往柬埔寨\n#泰国新闻"), set())
+        self.assertEqual(announcements.tagged_regions("#泰国人 新闻"), set())
+        for region in ("bad", None, [], True):
+            with self.assertRaises(ValueError):
+                announcements.catalog(region=region)
+
+    def test_region_filter_paginates_over_all_retained_news(self):
+        conn = MagicMock()
+        cur = conn.cursor.return_value.__enter__.return_value
+        rows = [{"id": index, "body": "【#泰国新闻】标题"} for index in range(25, 0, -1)]
+        cur.fetchall.side_effect = [rows, []]
+        with patch("announcements.get_conn", return_value=conn):
+            result = announcements.catalog(2, region="泰国")
+        self.assertEqual((result["total"], result["pages"], result["page"]), (25, 2, 2))
+        self.assertEqual(cur.execute.call_args.args[1][1:], tuple(range(5, 0, -1)))
+        self.assertIn("published_at>=%s", cur.execute.call_args.args[0])
+
+    def test_region_filter_crosses_scan_batches(self):
+        conn = MagicMock()
+        cur = conn.cursor.return_value.__enter__.return_value
+        rows = [{"id": index, "body": "【#泰国新闻】标题"} for index in range(205, 0, -1)]
+        cur.fetchall.side_effect = [rows[:200], rows[200:], []]
+        with patch("announcements.get_conn", return_value=conn):
+            result = announcements.catalog(999, region="泰国")
+        self.assertEqual((result["total"], result["pages"], result["page"]), (205, 11, 11))
+        self.assertEqual(cur.execute.call_args.args[1][1:], tuple(range(5, 0, -1)))
+
     def test_summary_and_media_fallback(self):
         self.assertEqual(announcements.summary("标题\n\n正文", []), "标题 正文")
         self.assertEqual(announcements.summary("长" * 91, []), "长" * 90 + "…")

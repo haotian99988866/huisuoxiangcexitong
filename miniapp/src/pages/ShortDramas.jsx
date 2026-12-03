@@ -7,6 +7,7 @@ import { rememberModuleScroll, useModuleScroll, useModuleState } from '../utils/
 import { bindBackButton } from '../utils/twa'
 import usePagedCatalog from '../utils/usePagedCatalog'
 import { LoadMore } from '../components/ContinuousList'
+import { dramaTitle } from '../utils/catalogSummary'
 import './MovieList.css'
 import './ShortDramas.css'
 import '../components/CatalogSearch.css'
@@ -58,7 +59,9 @@ export default function ShortDramas() {
           key={item.id} onClick={() => { rememberModuleScroll('shortDramas'); openMovie(item.url) }}>
           <div className="movie-poster"><Cover src={item.cover} label="短剧合集" />
             <span className="movie-card-badge">合集播放</span><span className="movie-card-play" aria-hidden="true">▷</span>
-          </div><h2>{item.title}</h2><p>{durationText(item.duration) || '合集视频'} · Telegram 播放</p>
+          </div><h2 title={item.title}>{dramaTitle(item.title).title}</h2>
+          {dramaTitle(item.title).range && <p className="drama-range">{dramaTitle(item.title).range}</p>}
+          <p>{durationText(item.duration) || '合集视频'} · Telegram 播放</p>
         </button>)}</div>}
     {catalog.ready && <LoadMore hasMore={data.has_more} busy={catalog.busy}
       error={error} onLoad={catalog.loadMore} />}

@@ -3,6 +3,7 @@ import json
 import re
 import os
 import logging
+from collections import deque
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlencode, urlsplit
@@ -12,6 +13,8 @@ from channel_sync_clean import LINK, extract_map_urls, is_map_url
 
 
 logger = logging.getLogger(__name__)
+REGIONS = ("柬埔寨", "泰国", "越南", "老挝", "缅甸", "菲律宾", "马来西亚", "新加坡", "印度尼西亚", "文莱", "东帝汶")
+REGION_TAG = re.compile(r"#(柬埔寨|泰国|越南|老挝|缅甸|菲律宾|马来西亚|新加坡|印度尼西亚|印尼|文莱|东帝汶)(?:新闻|资讯)?(?!\w)")
 
 
 def retention_cutoff():
@@ -211,13 +214,48 @@ def serialize(row, detail=False, *, media_base="/announcement-media"):
     return result
 
 
-def catalog(page=1):
+def tagged_regions(body):
+    first = body.split("\n", 1)[0]
+    return {"印度尼西亚" if match == "印尼" else match for match in REGION_TAG.findall(first)}
+
+
+def catalog(page=1, *, region="all"):
     if type(page) is not int or not 1 <= page <= 100000:
         raise ValueError("请输入有效页码")
+    if not isinstance(region, str) or region not in ("all", "unknown", *REGIONS):
+        raise ValueError("请选择有效的资讯地区")
     conn = get_conn()
     try:
         with conn.cursor() as cur:
             cutoff = retention_cutoff()
+            if region != "all":
+                total, offset, selected = 0, 0, []
+                last = deque(maxlen=20)
+                while True:
+                    cur.execute("SELECT id,body FROM channel_announcements WHERE enabled=1 AND published_at>=%s"
+                                " ORDER BY published_at DESC,id DESC LIMIT 200 OFFSET %s", (cutoff, offset))
+                    rows = cur.fetchall()
+                    for row in rows:
+                        tags = tagged_regions(row["body"])
+                        if region in tags or region == "unknown" and not tags:
+                            if (page - 1) * 20 <= total < page * 20:
+                                selected.append(row["id"])
+                            last.append(row["id"])
+                            total += 1
+                    if len(rows) < 200:
+                        break
+                    offset += len(rows)
+                pages = max(1, (total + 19) // 20)
+                if page > pages:
+                    page = pages
+                    selected = list(last)[-(total % 20 or 20):] if total else []
+                if not selected:
+                    return {"items": [], "page": page, "pages": pages, "total": total}
+                placeholders = ",".join(["%s"] * len(selected))
+                cur.execute(f"SELECT * FROM channel_announcements WHERE enabled=1 AND published_at>=%s"
+                            f" AND id IN ({placeholders}) ORDER BY published_at DESC,id DESC", (cutoff, *selected))
+                return {"items": [serialize(row) for row in cur.fetchall()],
+                        "page": page, "pages": pages, "total": total}
             cur.execute("SELECT COUNT(*) AS total FROM channel_announcements"
                         " WHERE enabled=1 AND published_at>=%s", (cutoff,))
             total = cur.fetchone()["total"]

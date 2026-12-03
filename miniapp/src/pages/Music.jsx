@@ -7,7 +7,7 @@ import MusicSheet from '../components/MusicDialog'
 import MusicIcon from '../components/MusicIcon'
 import { bindBackButton, subscribeFullscreen } from '../utils/twa'
 import { requestMusic } from '../utils/music'
-import { musicArtist as artistName, playlistLink } from '../utils/musicPlayback'
+import { musicArtist as artistName, musicDisplayTitle, playlistLink } from '../utils/musicPlayback'
 import { filterMusicTracks, musicCategories } from '../utils/musicCategories'
 import { musicSummary } from '../utils/catalogSummary'
 import { LoadMore } from '../components/ContinuousList'
@@ -219,7 +219,7 @@ export default function Music() {
                 aria-busy={player.current?.id === track.id && player.waiting}
                 aria-label={`${player.current?.id === track.id && (player.playing || player.waiting) ? '暂停' : '播放'} ${track.title} - ${artistName(track.artist)}`} aria-current={player.current?.id === track.id ? 'true' : undefined}>
                 <span className="music-song-number" aria-hidden="true">{player.current?.id === track.id && player.waiting ? <span className="music-buffer-spinner" /> : player.current?.id === track.id && player.playing ? '♫' : String(index + 1).padStart(2, '0')}</span>
-                <span className="music-track-copy"><strong>{track.title}</strong><small>{player.current?.id === track.id && player.waiting ? '正在缓冲，请稍候…' : `${artistName(track.artist)}${track.album ? ` · ${track.album}` : ''}`}</small></span>
+                <span className="music-track-copy"><strong title={track.title}>{musicDisplayTitle(track.title)}</strong><small>{player.current?.id === track.id && player.waiting ? '正在缓冲，请稍候…' : `${artistName(track.artist)}${track.album ? ` · ${track.album}` : ''}`}</small></span>
               </button>
               <button type="button" className="music-icon-button" aria-label={`更多操作 ${track.title}`} onClick={() => { setNotice(''); setActionTrack(track); setSheet('track') }}><MusicIcon name="more" size={18} /></button>
             </li>
@@ -252,7 +252,7 @@ export default function Music() {
               }}>确认删除</button><button type="button" onClick={() => setDeleteConfirm(false)}>取消</button></div>}
         </>}
         {sheet === 'track' && actionTrack && <>
-          <div className="music-sheet-track"><div className="music-art"><MusicIcon name="note" size={28} /></div><div><h3>{actionTrack.title}</h3><p>{artistName(actionTrack.artist)}</p></div></div>
+          <div className="music-sheet-track"><div className="music-art"><MusicIcon name="note" size={28} /></div><div><h3 title={actionTrack.title}>{musicDisplayTitle(actionTrack.title)}</h3><p>{artistName(actionTrack.artist)}</p></div></div>
           <button type="button" className="music-sheet-option" onClick={() => { player.start(actionTrack, filtered); closeSheet() }}><MusicIcon name="play" />播放这首歌</button>
           <button type="button" className="music-sheet-option" disabled={!player.current || player.current.id === actionTrack.id} onClick={() => {
             player.playNext(actionTrack); setNotice(`下一首播放：${actionTrack.title}`); closeSheet()
@@ -287,7 +287,7 @@ export default function Music() {
               disabled={player.busy || selected.tracks.includes(track.id)} onClick={async () => {
                 const tracks = [...selected.tracks.filter(id => player.tracks.some(item => item.id === id)), track.id]
                 if (await savePlaylist(selected, { tracks })) setNotice(`已添加「${track.title}」`)
-              }}><span>{track.title}<small className="music-pick-artist">{artistName(track.artist)}</small></span>
+              }}><span title={track.title}>{musicDisplayTitle(track.title)}<small className="music-pick-artist">{artistName(track.artist)}</small></span>
               <MusicIcon name={selected.tracks.includes(track.id) ? 'check' : 'plus'} size={18} /></button>
           ))}
           {!pickTracks.length && <p className="music-hint">没有找到匹配歌曲。</p>}

@@ -1,6 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { musicArtist, musicPlaybackError, nextTrack, playlistLink, prioritizeTrack, trackTapAction } from './musicPlayback.js'
+import { musicArtist, musicDisplayTitle, musicPlaybackError, nextTrack, playlistLink, prioritizeTrack, trackTapAction } from './musicPlayback.js'
+
+test('display hides only the explicit source-number suffix without changing the original', () => {
+  assert.equal(musicDisplayTitle('朋友的酒（SYNChina·3295）'), '朋友的酒')
+  assert.equal(musicDisplayTitle('歌曲（Live 2024）'), '歌曲（Live 2024）')
+  assert.equal(musicDisplayTitle('SYNChina'), 'SYNChina')
+})
 
 const queue = [{ id: 1 }, { id: 2 }, { id: 3 }]
 test('tapping the active song pauses playback or buffering and paused songs resume', () => {

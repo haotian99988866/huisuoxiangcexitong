@@ -123,6 +123,7 @@ export default function MovieList() {
                   第 {index * EPISODES_PER_PAGE + 1}–{Math.min((index + 1) * EPISODES_PER_PAGE, episodeData.episodes.length)} 项
                 </button>)}
             </nav>}
+            {episodeData.episodes.length > EPISODES_PER_PAGE && <p className="movie-limit">当前第 {episodePage + 1} 段 · 第 {episodePage * EPISODES_PER_PAGE + 1}–{Math.min((episodePage + 1) * EPISODES_PER_PAGE, episodeData.episodes.length)} 项</p>}
             <div className="movie-episodes">
             {episodeData.episodes.slice(episodePage * EPISODES_PER_PAGE, (episodePage + 1) * EPISODES_PER_PAGE).map(episode => <button type="button" key={episode.url} onClick={() => openMovie(episode.url)}>
               <span className="movie-episode-number">{episode.episode_number != null ? `第${episode.episode_number}集` : '播放'}</span>

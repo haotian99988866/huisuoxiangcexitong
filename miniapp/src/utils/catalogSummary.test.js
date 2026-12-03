@@ -1,6 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { movieSummary, musicSummary } from './catalogSummary.js'
+import { dramaTitle, movieSummary, musicSummary } from './catalogSummary.js'
+
+test('short drama titles separate only explicit season and episode ranges', () => {
+  assert.deepEqual(dramaTitle('《剧名》第2季 1~120集'), { title: '《剧名》', range: '第2季 1~120集' })
+  assert.deepEqual(dramaTitle('《剧名》第2-3季'), { title: '《剧名》', range: '第2-3季' })
+  assert.deepEqual(dramaTitle('《剧名》番外篇'), { title: '《剧名》番外篇', range: '' })
+})
 
 test('movie totals distinguish the library, category and capped search results', () => {
   const data = { total: 1600, categories: [{ name: '电视剧', count: 300 }], series: Array(120).fill({}) }
