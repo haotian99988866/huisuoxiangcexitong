@@ -36,10 +36,24 @@ function AdultVideoCatalog() {
   const [categories, setCategories] = useState([])
   const catalog = usePagedCatalog('adultVideos',
     { action: 'get_adult_videos', query: filter.query, category }, 'items', itemKey)
-  const { loading, error, refresh } = catalog
+  const { loading, error, refresh, revalidate } = catalog
   const data = catalog.data || { items: [], total: 0, has_more: false }
   const search = useRef(null)
   useModuleScroll('adultVideos', catalog.ready)
+  useEffect(() => {
+    const update = () => {
+      if (document.visibilityState === 'visible') revalidate()
+    }
+    update()
+    const timer = setInterval(update, 60000)
+    window.addEventListener('focus', update)
+    document.addEventListener('visibilitychange', update)
+    return () => {
+      clearInterval(timer)
+      window.removeEventListener('focus', update)
+      document.removeEventListener('visibilitychange', update)
+    }
+  }, [revalidate])
   useEffect(() => {
     if (catalog.data?.categories) setCategories(catalog.data.categories.filter(item => !isLegacyModelCategory(item)))
   }, [catalog.data])
@@ -66,7 +80,8 @@ function AdultVideoCatalog() {
         aria-pressed={category === item.id} onClick={() => setCategory(item.id)}>{item.name}</button>)}
     </nav>
     <div className="movie-section-heading"><h1>{filter.query ? '搜索结果' : categories.find(item => item.id === category)?.name || '成人观影'}</h1>
-      <span>{loading ? '读取中…' : error ? '加载失败' : `共 ${data.total} 条`}</span></div>
+      <span>{loading ? '读取中…' : error ? '加载失败' : `共 ${data.total} 条`}</span>
+      <button type="button" disabled={catalog.busy} onClick={revalidate}>更新</button></div>
     {loading ? <div className="movie-grid movie-skeleton" role="status" aria-label="正在加载影片">
       {Array.from({ length: 6 }, (_, index) => <div className="movie-skeleton-card" key={index} />)}
     </div> : error && !catalog.ready ? <div className="movie-state" role="alert"><p>{error}</p>

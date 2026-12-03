@@ -15,36 +15,44 @@ export default function usePagedCatalog(module, fields, itemField, itemKey) {
   const busy = operation !== ''
   const [error, setError] = useState('')
   const ready = cache?.signature === signature
-  const load = useCallback(async (page, replace = false) => {
+  const load = useCallback(async (page, replace = false, revalidate = false) => {
+    if (revalidate && snapshot.current?.signature !== signature) return
     if (request.current && !replace) return
     request.current?.abort()
     const controller = new AbortController()
     request.current = controller
-    setOperation(replace ? 'replace' : 'append')
+    setOperation(revalidate ? 'revalidate' : replace ? 'replace' : 'append')
     setError('')
     const timer = setTimeout(() => controller.abort(), 15000)
     try {
-      const response = await fetch(`${API_BASE_URL}/webhook`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', ...tenantHeaders() },
-        body: JSON.stringify({ ...JSON.parse(signature), page }), signal: controller.signal,
-      })
-      const result = await response.json()
-      if (!response.ok) throw new Error(result.error || '列表加载失败，请重试')
-      if (!Array.isArray(result[itemField]) || typeof result.has_more !== 'boolean') {
-        throw new Error('列表返回格式无效，请重试')
+      const lastPage = revalidate ? snapshot.current.page : page
+      let result, loadedPage = page, incoming = []
+      for (let currentPage = revalidate ? 1 : page; currentPage <= lastPage; currentPage += 1) {
+        const response = await fetch(`${API_BASE_URL}/webhook`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json', ...tenantHeaders() },
+          body: JSON.stringify({ ...JSON.parse(signature), page: currentPage }), signal: controller.signal,
+        })
+        result = await response.json()
+        if (!response.ok) throw new Error(result.error || '列表加载失败，请重试')
+        if (!Array.isArray(result[itemField]) || typeof result.has_more !== 'boolean') {
+          throw new Error('列表返回格式无效，请重试')
+        }
+        if (result.has_more && !result[itemField].length) throw new Error('列表未返回下一批内容，请重试')
+        incoming = appendUnique(incoming, result[itemField], itemKey)
+        loadedPage = currentPage
+        if (!result.has_more) break
       }
-      if (result.has_more && !result[itemField].length) throw new Error('列表未返回下一批内容，请重试')
       if (request.current !== controller) return
       failed.current = null
-      const previous = !replace && snapshot.current?.signature === signature
+      const previous = !replace && !revalidate && snapshot.current?.signature === signature
         ? snapshot.current.data[itemField] : []
-      setCache({ signature, page, data: {
-        ...result, [itemField]: appendUnique(previous, result[itemField], itemKey),
+      setCache({ signature, page: loadedPage, data: {
+        ...result, [itemField]: appendUnique(previous, incoming, itemKey),
       } })
     } catch (failure) {
       if (request.current === controller) {
         console.error('[Continuous catalog]', failure)
-        failed.current = { signature, page, replace }
+        failed.current = { signature, page, replace, revalidate }
         setError(failure.name === 'AbortError' ? '列表加载超时，请重试' : failure.message)
       }
     } finally {
@@ -65,11 +73,12 @@ export default function usePagedCatalog(module, fields, itemField, itemKey) {
     rememberModuleScroll(module)
     return load(1, true)
   }
+  const revalidate = useCallback(() => load(1, false, true), [load])
   return {
     data: ready ? cache.data : null, ready, busy, refreshing: operation === 'replace',
     loading: !ready && !error, error,
-    refresh, loadMore: () => failed.current?.signature === signature
-      ? failed.current.replace ? refresh() : load(failed.current.page)
+    refresh, revalidate, loadMore: () => failed.current?.signature === signature
+      ? failed.current.revalidate ? revalidate() : failed.current.replace ? refresh() : load(failed.current.page)
       : load(ready ? cache.page + 1 : 1, !ready),
   }
 }

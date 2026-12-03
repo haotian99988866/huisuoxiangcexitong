@@ -24,7 +24,7 @@ from service_ingest import ServiceStore
 logger = logging.getLogger(__name__)
 SCAN_LIMIT = 50
 DESTINATION = "adult"
-INTERVAL = 20
+TURN_INTERVAL = 3
 
 
 class SourceValidationError(ValueError):
@@ -67,8 +67,6 @@ class AdultStore(ServiceStore):
         except errors.FloodWaitError as error:
             self.postpone(error.seconds + 60)
             raise
-        finally:
-            self.postpone(INTERVAL)
 
 
 async def scan(reader, channel, store):
@@ -99,8 +97,9 @@ async def scan(reader, channel, store):
         if time.time() - max(message.date.timestamp() for message in complete) < 10:
             return
         ids = [message.id for message in complete]
-        if all(message.id > state["boundary"] and message.date.timestamp() >= activation
-               for message in complete):
+        if (any(message.video for message in complete)
+                and all(message.id > state["boundary"] and message.date.timestamp() >= activation
+                        for message in complete)):
             store.enqueue(channel.id, DESTINATION, ids, min(m.date.timestamp() for m in complete),
                           is_backfill=False)
         with store.connection:
@@ -137,7 +136,7 @@ def save_cover(data, source_id, message_id):
 
 async def collect(reader, channel, store, job):
     current = await store.request(lambda: reader.get_entity(channel))
-    if current.id != channel.id or current.id not in adult_catalog.SOURCES or getattr(current, "noforwards", False):
+    if current.id != channel.id or current.id not in adult_catalog.CATALOG_SOURCES or getattr(current, "noforwards", False):
         raise SourceValidationError("Source channel identity or permission changed")
     state = store.cursor(channel.id)
     activation = store.activation()
@@ -145,7 +144,8 @@ async def collect(reader, channel, store, job):
         raise ValueError("Job is not authorized for live collection")
     ids = json.loads(job["message_ids"])
     messages = await store.request(lambda: reader.get_messages(channel, ids=ids))
-    if len(messages) != len(ids) or any(message is None for message in messages):
+    if len(messages) != len(ids) or any(
+            message is None or not getattr(message, "date", None) for message in messages):
         raise ValueError("Source message unavailable; album not indexed")
     if getattr(channel, "noforwards", False) or any(getattr(m, "noforwards", False) for m in messages):
         raise ValueError("Source content is protected")
@@ -189,6 +189,23 @@ def create_reader(directory):
     return TelegramClient(session, *credentials(), receive_updates=False, flood_sleep_threshold=0)
 
 
+async def process_source(reader, channel, store):
+    job = store.pending(channel.id, DESTINATION)
+    if job is None:
+        await scan(reader, channel, store)
+        job = store.pending(channel.id, DESTINATION)
+    if not store.enabled():
+        return
+    if job:
+        try:
+            await collect(reader, channel, store, job)
+        except SourceValidationError:
+            raise
+        except ValueError as exc:
+            store.update(job, "failed", error=str(exc))
+            logger.warning("Adult catalog job requires review: %s", exc)
+
+
 async def worker(directory):
     with single_instance(directory, "adult-ingest.lock"):
         store = AdultStore(directory / "adult-live-ingest.sqlite3")
@@ -196,6 +213,7 @@ async def worker(directory):
         channels = {}
         ready = False
         authorized = False
+        turn = 0
         try:
             while True:
                 try:
@@ -222,41 +240,30 @@ async def worker(directory):
                         if not me or me.bot:
                             raise ValueError("Telegram reader must be a user account")
                         authorized = True
-                    for source_id, (_, username) in adult_catalog.CATALOG_SOURCES.items():
-                        if not store.enabled():
-                            break
-                        if source_id not in channels:
-                            channel = await store.request(lambda: reader.get_entity(username))
-                            if (not isinstance(channel, types.Channel) or not channel.broadcast
-                                    or channel.id != source_id
-                                    or (channel.username or "").casefold() != username.casefold()
-                                    or getattr(channel, "noforwards", False)):
-                                raise SourceValidationError(f"Source @{username} identity or permission changed")
-                            if store.cursor(source_id) is None:
-                                latest = await store.request(lambda: reader.get_messages(channel, limit=1))
-                                store.initialize(source_id, latest[0].id if latest else 0)
-                            channels[source_id] = channel
-                            logger.info("Adult source ready: @%s", username)
+                    sources = list(adult_catalog.CATALOG_SOURCES.items())
+                    source_id, (_, username) = sources[turn % len(sources)]
+                    turn += 1
+                    if source_id not in channels:
+                        channel = await store.request(lambda: reader.get_entity(username))
+                        if (not isinstance(channel, types.Channel) or not channel.broadcast
+                                or channel.id != source_id
+                                or (channel.username or "").casefold() != username.casefold()
+                                or getattr(channel, "noforwards", False)):
+                            raise SourceValidationError(f"Source @{username} identity or permission changed")
+                        if store.cursor(source_id) is None:
+                            latest = await store.request(lambda: reader.get_messages(channel, limit=1))
+                            store.initialize(source_id, latest[0].id if latest else 0)
+                        channels[source_id] = channel
+                        logger.info("Adult source ready: @%s", username)
                     if not store.enabled():
                         continue
                     if store.activation() is None:
+                        if len(channels) != len(sources):
+                            await asyncio.sleep(TURN_INTERVAL)
+                            continue
                         store.activate()
                         logger.warning("Adult live collection activated for %s sources", len(channels))
-                    for channel in channels.values():
-                        if not store.enabled():
-                            break
-                        await scan(reader, channel, store)
-                        if not store.enabled():
-                            break
-                        job = store.pending(channel.id, DESTINATION)
-                        if job:
-                            try:
-                                await collect(reader, channel, store, job)
-                            except SourceValidationError:
-                                raise
-                            except ValueError as exc:
-                                store.update(job, "failed", error=str(exc))
-                                logger.warning("Adult catalog job requires review: %s", exc)
+                    await process_source(reader, channels[source_id], store)
                 except errors.FloodWaitError as exc:
                     logger.warning("Adult catalog flood wait: %s seconds", exc.seconds)
                 except SourceValidationError:
@@ -274,7 +281,7 @@ async def worker(directory):
                     logger.exception("Adult catalog collection failed; progress retained")
                     channels.clear()
                     store.postpone(30)
-                await asyncio.sleep(5)
+                await asyncio.sleep(TURN_INTERVAL)
         finally:
             try:
                 if reader is not None:
@@ -285,8 +292,16 @@ async def worker(directory):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Manage adult live-only collection")
-    parser.add_argument("mode", choices=("enable", "disable", "status"))
+    parser.add_argument("mode", choices=("run", "enable", "disable", "status"))
     args = parser.parse_args()
+    if args.mode == "run":
+        directory = state_directory()
+        directory.mkdir(parents=True, exist_ok=True)
+        logging.basicConfig(filename=directory / "adult-live-ingest.log", encoding="utf-8",
+                            level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+        logging.getLogger("telethon").setLevel(logging.WARNING)
+        asyncio.run(worker(directory))
+        raise SystemExit(0)
     store = AdultStore(state_directory() / "adult-live-ingest.sqlite3")
     try:
         if args.mode != "status":

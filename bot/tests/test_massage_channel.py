@@ -179,7 +179,7 @@ class MassageChannelTests(unittest.TestCase):
     @patch.object(massage_channel, "_staff_markup", return_value=MagicMock())
     @patch.object(massage_channel, "staff_caption", return_value="caption")
     @patch.object(massage_channel, "_edit_caption")
-    @patch.object(massage_channel, "register_post")
+    @patch.object(massage_channel, "register_post", return_value=4908)
     def test_staff_post_updates_existing_caption_in_place(
         self, register, edit, caption, markup, schedule
     ):
@@ -187,7 +187,7 @@ class MassageChannelTests(unittest.TestCase):
 
         massage_channel.sync_staff_post(bot, 6, "029", 4908)
 
-        register.assert_called_once_with(6, "029", 4908)
+        register.assert_called_once_with(6, "029", 4908, preserve_existing=True)
         edit.assert_called_once_with(
             bot, 4908, "caption", markup.return_value
         )
@@ -334,7 +334,7 @@ class MassageChannelTests(unittest.TestCase):
 
         statements = [call.args[0] for call in cur.execute.call_args_list]
         self.assertTrue(any(
-            "INSERT INTO massage_channel_posts" in query
+            "INSERT IGNORE INTO massage_channel_posts" in query
             for query in statements
         ))
         self.assertFalse(hasattr(massage_channel, "send_message"))

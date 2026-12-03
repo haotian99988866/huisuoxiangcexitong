@@ -190,6 +190,7 @@ class AdultIngestTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(folder.cleanup)
         self.store = adult_ingest.AdultStore(Path(folder.name) / "jobs.sqlite3")
         self.addCleanup(self.store.close)
+        self.store.set_enabled(True)
         self.store.initialize(adult_catalog.CHANNEL_ID, 20)
         self.channel = SimpleNamespace(id=adult_catalog.CHANNEL_ID, noforwards=False)
         self.date = datetime.now(timezone.utc) - timedelta(minutes=5)
@@ -206,7 +207,7 @@ class AdultIngestTests(unittest.IsolatedAsyncioTestCase):
     async def test_scan_skips_pre_activation_and_enqueues_new_messages(self):
         old = self.message(21)
         old.date = self.date - timedelta(seconds=2)
-        new = self.message(22)
+        new = self.message(22, video=SimpleNamespace(attributes=[]))
 
         async def iterator(channel, **options):
             self.assertEqual(options, {"limit": 50, "min_id": 20, "reverse": True})
@@ -225,7 +226,112 @@ class AdultIngestTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(store, "deadline", return_value=0), patch.object(store, "postpone") as postpone:
             with self.assertRaises(errors.FloodWaitError):
                 await store.request(operation)
-        self.assertEqual([call.args[0] for call in postpone.call_args_list], [85, 20])
+        postpone.assert_called_once_with(85)
+
+    async def test_normal_requests_do_not_add_per_request_cooldown(self):
+        store = adult_ingest.AdultStore(":memory:")
+        self.addCleanup(store.close)
+        with patch.object(store, "deadline", return_value=0), patch.object(store, "postpone") as postpone:
+            await store.request(AsyncMock())
+            await store.request(AsyncMock())
+        postpone.assert_not_called()
+
+    async def test_saved_cooldown_is_still_observed_after_restart(self):
+        self.store.connection.execute(
+            "INSERT INTO service_settings VALUES('not_before',100)")
+        self.store.connection.commit()
+        operation = AsyncMock()
+        with patch.object(adult_ingest.time, "time", return_value=90) as clock:
+            async def sleep(delay):
+                operation.assert_not_awaited()
+                self.assertEqual(delay, 10)
+                clock.return_value = 100
+
+            with patch.object(adult_ingest.asyncio, "sleep", side_effect=sleep):
+                await self.store.request(operation)
+        operation.assert_awaited_once()
+        self.assertEqual(self.store.deadline(), 100)
+
+    async def test_queued_job_is_processed_without_rescanning_source(self):
+        self.store.enqueue(self.channel.id, adult_ingest.DESTINATION, [21])
+        with patch.object(adult_ingest, "scan", AsyncMock()) as scan, \
+                patch.object(adult_ingest, "collect", AsyncMock()) as collect:
+            await adult_ingest.process_source(None, self.channel, self.store)
+        scan.assert_not_awaited()
+        self.assertEqual(collect.await_args.args[3]["message_ids"], "[21]")
+
+    async def test_empty_queue_scans_then_processes_discovered_job(self):
+        async def scan(reader, channel, store):
+            store.enqueue(channel.id, adult_ingest.DESTINATION, [21])
+
+        with patch.object(adult_ingest, "scan", AsyncMock(side_effect=scan)) as scan_call, \
+                patch.object(adult_ingest, "collect", AsyncMock()) as collect:
+            await adult_ingest.process_source(None, self.channel, self.store)
+        scan_call.assert_awaited_once()
+        collect.assert_awaited_once()
+
+    async def test_disabling_during_scan_does_not_start_collection(self):
+        async def scan(reader, channel, store):
+            store.enqueue(channel.id, adult_ingest.DESTINATION, [21])
+            store.set_enabled(False)
+
+        with patch.object(adult_ingest, "scan", AsyncMock(side_effect=scan)), \
+                patch.object(adult_ingest, "collect", AsyncMock()) as collect:
+            await adult_ingest.process_source(None, self.channel, self.store)
+        collect.assert_not_awaited()
+
+    async def test_scan_advances_past_non_video_without_creating_jobs(self):
+        async def iterator(channel, **options):
+            yield self.message(21, photo=SimpleNamespace())
+            yield self.message(22)
+
+        await adult_ingest.scan(SimpleNamespace(iter_messages=iterator), self.channel, self.store)
+        self.assertEqual(self.store.cursor(self.channel.id)["live"], 22)
+        self.assertEqual(self.store.connection.execute("SELECT COUNT(*) FROM jobs").fetchone()[0], 0)
+
+    async def test_worker_rotates_one_source_per_three_second_turn(self):
+        store = adult_ingest.AdultStore(":memory:")
+        self.addCleanup(store.close)
+        store.set_enabled(True)
+        source_ids = list(adult_catalog.CATALOG_SOURCES)
+        for source_id in source_ids:
+            store.initialize(source_id, 20)
+        store.activate()
+        channels = {}
+        for source_id, (_, username) in adult_catalog.CATALOG_SOURCES.items():
+            channel = MagicMock(spec=types.Channel)
+            channel.id, channel.username = source_id, username
+            channel.broadcast, channel.noforwards = True, False
+            channels[username] = channel
+
+        async def request(operation):
+            return await operation()
+
+        store.request = request
+        reader = SimpleNamespace(
+            is_connected=MagicMock(return_value=True),
+            is_user_authorized=AsyncMock(return_value=True),
+            get_me=AsyncMock(return_value=SimpleNamespace(bot=False)),
+            get_entity=AsyncMock(side_effect=lambda username: channels[username]),
+            disconnect=AsyncMock(),
+        )
+        delays = []
+
+        async def sleep(delay):
+            delays.append(delay)
+            if len(delays) == 3:
+                raise asyncio.CancelledError
+
+        with patch.object(adult_ingest, "single_instance", return_value=nullcontext()), \
+                patch.object(adult_ingest, "AdultStore", return_value=store), \
+                patch.object(adult_ingest, "create_reader", return_value=reader), \
+                patch.object(adult_catalog, "ensure_tables"), \
+                patch.object(adult_ingest, "process_source", AsyncMock()) as process, \
+                patch.object(adult_ingest.asyncio, "sleep", side_effect=sleep):
+            with self.assertRaises(asyncio.CancelledError):
+                await adult_ingest.worker(Path("."))
+        self.assertEqual([call.args[1].id for call in process.await_args_list], source_ids[:3])
+        self.assertEqual(delays, [3, 3, 3])
 
     async def test_activation_requires_all_sources_and_persists_cutoff(self):
         store = adult_ingest.AdultStore(":memory:")
@@ -285,7 +391,7 @@ class AdultIngestTests(unittest.IsolatedAsyncioTestCase):
     async def test_album_crossing_initial_boundary_is_not_queued(self):
         photo = self.message(19, 99, "测试片名")
         middle = self.message(20, 99)
-        video = self.message(21, 99)
+        video = self.message(21, 99, video=SimpleNamespace(attributes=[]))
 
         async def iterator(channel, **options):
             yield video
@@ -300,7 +406,7 @@ class AdultIngestTests(unittest.IsolatedAsyncioTestCase):
     async def test_album_crossing_activation_time_is_not_queued(self):
         photo = self.message(21, 99)
         photo.date = self.date - timedelta(seconds=2)
-        video = self.message(22, 99)
+        video = self.message(22, 99, video=SimpleNamespace(attributes=[]))
 
         async def iterator(channel, **options):
             yield video
@@ -372,6 +478,17 @@ class AdultIngestTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 await adult_ingest.collect(reader, self.channel, self.store, job)
             save.assert_not_called()
+
+    async def test_deleted_queued_message_fails_explicitly_without_indexing(self):
+        self.store.enqueue(self.channel.id, adult_ingest.DESTINATION, [21])
+        job = self.store.pending(self.channel.id, adult_ingest.DESTINATION)
+        reader = SimpleNamespace(get_entity=AsyncMock(return_value=self.channel),
+                                 get_messages=AsyncMock(return_value=[
+                                     types.MessageEmpty(id=21, peer_id=types.PeerChannel(self.channel.id))]))
+        with patch.object(adult_catalog, "save") as save:
+            with self.assertRaisesRegex(ValueError, "unavailable"):
+                await adult_ingest.collect(reader, self.channel, self.store, job)
+        save.assert_not_called()
 
 
 if __name__ == "__main__":

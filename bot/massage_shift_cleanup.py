@@ -238,6 +238,20 @@ def _archive_post(cur, message_id):
 
 def _protected(cur, message_id):
     cur.execute(
+        "SELECT msg_id FROM massage_channel_posts "
+        "WHERE channel_id=%s AND msg_id=%s LIMIT 1",
+        (CHANNEL_ID, message_id),
+    )
+    if cur.fetchone():
+        return True
+    cur.execute(
+        "SELECT msg_id FROM massage_channel_state "
+        "WHERE channel_id=%s AND state_key='directory' AND msg_id=%s LIMIT 1",
+        (CHANNEL_ID, message_id),
+    )
+    if cur.fetchone():
+        return True
+    cur.execute(
         """
         SELECT msg_id FROM venue_photos
         WHERE channel_id=%s AND msg_id=%s LIMIT 1

@@ -86,7 +86,7 @@ def ensure_tables():
         conn.close()
 
 
-def register_post(staff_id, code, msg_id, channel_id=CHANNEL_ID):
+def register_post(staff_id, code, msg_id, channel_id=CHANNEL_ID, *, preserve_existing=False):
     ensure_tables()
     conn = get_conn()
     try:
@@ -96,11 +96,24 @@ def register_post(staff_id, code, msg_id, channel_id=CHANNEL_ID):
                 INSERT INTO massage_channel_posts(staff_id,channel_id,code,msg_id)
                 VALUES(%s,%s,%s,%s)
                 ON DUPLICATE KEY UPDATE
-                    channel_id=VALUES(channel_id),code=VALUES(code),msg_id=VALUES(msg_id)
+                    channel_id=VALUES(channel_id),code=VALUES(code),
+                    msg_id=IF(%s,msg_id,VALUES(msg_id))
                 """,
-                (int(staff_id), str(channel_id), str(code), int(msg_id)),
+                (int(staff_id), str(channel_id), str(code), int(msg_id), preserve_existing),
             )
+            cur.execute(
+                "SELECT msg_id FROM massage_channel_posts "
+                "WHERE staff_id=%s AND channel_id=%s AND code=%s",
+                (int(staff_id), str(channel_id), str(code)),
+            )
+            row = cur.fetchone()
+            if not row:
+                raise ValueError("按摩档案工号与人员关联冲突，请人工核对")
         conn.commit()
+        return int(row["msg_id"])
+    except (pymysql.MySQLError, ValueError):
+        conn.rollback()
+        raise
     finally:
         conn.close()
 
@@ -124,11 +137,9 @@ def seed_existing_posts(rows, channel_id=CHANNEL_ID):
                 if member:
                     cur.execute(
                         """
-                        INSERT INTO massage_channel_posts
+                        INSERT IGNORE INTO massage_channel_posts
                             (staff_id,channel_id,code,msg_id)
                         VALUES(%s,%s,%s,%s)
-                        ON DUPLICATE KEY UPDATE
-                            channel_id=VALUES(channel_id),msg_id=VALUES(msg_id)
                         """,
                         (member["id"], str(channel_id), str(code), int(msg_id)),
                     )
@@ -463,10 +474,10 @@ def _staff_markup(staff_id, code):
 
 
 def sync_staff_post(bot, staff_id, code, msg_id):
-    register_post(staff_id, code, msg_id)
+    archive_msg_id = register_post(staff_id, code, msg_id, preserve_existing=True)
     _edit_caption(
         bot,
-        msg_id,
+        archive_msg_id,
         staff_caption(staff_id, code),
         _staff_markup(staff_id, code),
     )

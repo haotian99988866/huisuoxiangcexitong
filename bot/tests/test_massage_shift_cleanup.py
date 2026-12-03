@@ -1,11 +1,9 @@
 from datetime import datetime
-from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 import uuid
 
 import pymysql
-import requests
 
 from db import get_conn
 import massage_channel
@@ -87,6 +85,11 @@ class MassageShiftCleanupTests(unittest.TestCase):
                         first_seen DATETIME, last_seen DATETIME, media_type VARCHAR(16))"""
                 )
                 cur.execute(
+                    """CREATE TABLE staff_members (
+                        id BIGINT PRIMARY KEY,venue_id INT,code VARCHAR(32),
+                        ended_at DATETIME,deleted_at DATETIME,last_seen DATETIME)"""
+                )
+                cur.execute(
                     """CREATE TABLE staff_photo_sources (
                         source_id BIGINT PRIMARY KEY, staff_id BIGINT, photo_id BIGINT)"""
                 )
@@ -123,6 +126,7 @@ class MassageShiftCleanupTests(unittest.TestCase):
             "service_items",
             "service_item_technicians",
             "staff_photos",
+            "staff_members",
             "staff_photo_sources",
             "massage_channel_posts",
             "massage_channel_state",
@@ -191,7 +195,7 @@ class MassageShiftCleanupTests(unittest.TestCase):
         )
 
     @patch.object(cleanup, "sync_staff_archive")
-    def test_archive_photo_is_reposted_before_original_deletion(self, sync_archive):
+    def test_archive_photo_is_protected_without_repost_or_deletion(self, sync_archive):
         old = datetime(2026, 11, 29, 20)
         self.seed_photo(101, 501, old)
         self.sql(
@@ -212,76 +216,36 @@ class MassageShiftCleanupTests(unittest.TestCase):
             (old, datetime(2026, 11, 29, 18)),
         )
         bot = Mock()
-        bot.send_photo.return_value = SimpleNamespace(message_id=601)
-        bot.delete_message.return_value = True
-
-        with (
-            patch.object(massage_channel, "staff_caption", return_value="caption"),
-            patch.object(massage_channel, "refresh_directory") as refresh_directory,
-            patch.object(massage_channel, "schedule_photo_attendance_refresh") as refresh,
-        ):
-            self.assertTrue(cleanup.run_once(bot))
-            bot.send_photo.assert_called_once()
-            bot.delete_message.assert_not_called()
-            self.assertEqual(
-                self.sql("SELECT msg_id FROM massage_channel_posts WHERE staff_id=7"),
-                [{"msg_id": 601}],
-            )
-            self.assertEqual(
-                self.sql("SELECT status FROM massage_shift_media WHERE message_id=501"),
-                [{"status": "reposted"}],
-            )
-
-            self.sql("UPDATE massage_shift_cleanup_policy SET next_request_at=NULL")
-            refresh_directory.side_effect = requests.Timeout("unknown")
-            with self.assertLogs(cleanup.logger, level="ERROR"):
-                self.assertTrue(cleanup.run_once(bot))
-            bot.delete_message.assert_not_called()
-            self.assertEqual(
-                self.sql("SELECT status FROM massage_shift_media WHERE message_id=501"),
-                [{"status": "reposted"}],
-            )
-
-            refresh_directory.side_effect = None
-            self.sql("UPDATE massage_shift_cleanup_policy SET next_request_at=NULL")
-            self.assertTrue(cleanup.run_once(bot))
-            self.assertEqual(refresh_directory.call_count, 2)
-            refresh_directory.assert_called_with(bot)
-            bot.delete_message.assert_not_called()
-            self.assertEqual(
-                self.sql("SELECT status FROM massage_shift_media WHERE message_id=501"),
-                [{"status": "directory_updated"}],
-            )
-
-            self.sql("UPDATE massage_shift_cleanup_policy SET next_request_at=NULL")
-            self.assertTrue(cleanup.run_once(bot))
-
-        bot.delete_message.assert_called_once_with(
-            int(massage_channel.CHANNEL_ID), 501, timeout=20
-        )
+        with patch.object(massage_channel, "schedule_photo_attendance_refresh"):
+            self.assertFalse(cleanup.run_once(bot))
+        bot.send_photo.assert_not_called()
+        bot.delete_message.assert_not_called()
         self.assertEqual(
             self.sql("SELECT id FROM technician_photos WHERE id=101"),
-            [],
+            [{"id": 101}],
         )
         self.assertEqual(
             self.sql("SELECT id,msg_id FROM staff_photos WHERE id=10"),
-            [{"id": 10, "msg_id": 601}],
+            [{"id": 10, "msg_id": 501}],
         )
-        self.assertEqual(self.sql("SELECT source_id FROM staff_photo_sources"), [])
+        self.assertEqual(self.sql("SELECT source_id FROM staff_photo_sources"), [{"source_id": 101}])
+        self.assertEqual(
+            self.sql("SELECT msg_id FROM massage_channel_posts WHERE staff_id=7"),
+            [{"msg_id": 501}],
+        )
         self.assertEqual(
             self.sql("SELECT status FROM massage_shift_media WHERE message_id=501"),
-            [{"status": "deleted"}],
+            [{"status": "protected"}],
         )
-        refresh.assert_called_once()
-        self.assertTrue(sync_archive.called)
+        sync_archive.assert_not_called()
 
     @patch.object(cleanup, "sync_staff_archive")
-    def test_repost_timeout_keeps_original_and_does_not_duplicate_on_retry(self, sync_archive):
+    def test_new_duty_photo_updates_fixed_archive_and_is_still_cleaned(self, sync_archive):
         old = datetime(2026, 11, 29, 20)
         self.seed_photo(101, 501, old)
         self.sql(
             """INSERT INTO massage_channel_posts(staff_id,channel_id,code,msg_id)
-                VALUES(7,%s,'029',501)""",
+                VALUES(7,%s,'029',401)""",
             (massage_channel.CHANNEL_ID,),
         )
         self.sql(
@@ -291,23 +255,107 @@ class MassageShiftCleanupTests(unittest.TestCase):
             (old, datetime(2026, 11, 29, 18)),
         )
         bot = Mock()
-        bot.send_photo.side_effect = requests.Timeout("unknown")
-
-        with patch.object(massage_channel, "staff_caption", return_value="caption"):
-            with self.assertLogs(cleanup.logger, level="ERROR"):
-                self.assertTrue(cleanup.run_once(bot))
-            self.assertFalse(cleanup.run_once(bot))
-        bot.send_photo.assert_called_once()
-        bot.delete_message.assert_not_called()
+        bot.delete_message.return_value = True
+        with (
+            patch.object(massage_channel, "staff_caption", return_value="caption"),
+            patch.object(massage_channel, "_staff_markup", return_value=None),
+            patch.object(massage_channel, "_edit_caption") as edit,
+            patch.object(massage_channel, "schedule_directory_refresh"),
+            patch.object(massage_channel, "schedule_photo_attendance_refresh"),
+        ):
+            massage_channel.sync_staff_post(bot, 7, "029", 501)
+            edit.assert_called_once_with(bot, 401, "caption", None)
+            self.assertTrue(cleanup.run_once(bot))
+        bot.send_photo.assert_not_called()
+        bot.delete_message.assert_called_once_with(int(massage_channel.CHANNEL_ID), 501, timeout=20)
         self.assertEqual(
             self.sql("SELECT msg_id FROM massage_channel_posts WHERE staff_id=7"),
-            [{"msg_id": 501}],
+            [{"msg_id": 401}],
         )
         self.assertEqual(
             self.sql("SELECT status FROM massage_shift_media WHERE message_id=501"),
-            [{"status": "repost_uncertain"}],
+            [{"status": "deleted"}],
         )
-        self.assertTrue(sync_archive.called)
+        sync_archive.assert_called_once()
+
+    def test_first_photo_creates_fixed_archive_and_later_photo_does_not_move_it(self):
+        bot = Mock()
+        with (
+            patch.object(massage_channel, "staff_caption", return_value="caption"),
+            patch.object(massage_channel, "_staff_markup", return_value=None),
+            patch.object(massage_channel, "_edit_caption") as edit,
+            patch.object(massage_channel, "schedule_directory_refresh"),
+        ):
+            massage_channel.sync_staff_post(bot, 7, "029", 501)
+            massage_channel.sync_staff_post(bot, 7, "029", 502)
+        self.assertEqual([call.args[1] for call in edit.call_args_list], [501, 501])
+        self.assertEqual(
+            self.sql("SELECT staff_id,msg_id FROM massage_channel_posts"),
+            [{"staff_id": 7, "msg_id": 501}],
+        )
+        bot.send_photo.assert_not_called()
+
+    def test_startup_seed_preserves_current_archive_and_only_adds_missing_posts(self):
+        self.sql(
+            "INSERT INTO staff_members VALUES"
+            "(7,1,'029',NULL,NULL,'2026-11-29'),(8,1,'066',NULL,NULL,'2026-11-29')"
+        )
+        self.sql(
+            "INSERT INTO massage_channel_posts(staff_id,channel_id,code,msg_id) VALUES(7,%s,'029',601)",
+            (massage_channel.CHANNEL_ID,),
+        )
+        massage_channel.seed_existing_posts([("029", 501), ("066", 502)])
+        self.assertEqual(
+            self.sql("SELECT staff_id,msg_id FROM massage_channel_posts ORDER BY staff_id"),
+            [{"staff_id": 7, "msg_id": 601}, {"staff_id": 8, "msg_id": 502}],
+        )
+
+    def test_directory_message_is_protected(self):
+        old = datetime(2026, 11, 29, 20)
+        self.sql(
+            "INSERT INTO massage_channel_state(channel_id,state_key,msg_id) VALUES(%s,'directory',501)",
+            (massage_channel.CHANNEL_ID,),
+        )
+        self.sql(
+            """INSERT INTO massage_shift_media(message_id,published_at,shift_start,status)
+                VALUES(501,%s,%s,'queued')""",
+            (old, datetime(2026, 11, 29, 18)),
+        )
+        bot = Mock()
+        with patch.object(massage_channel, "schedule_photo_attendance_refresh"):
+            self.assertFalse(cleanup.run_once(bot))
+        bot.send_photo.assert_not_called()
+        bot.delete_message.assert_not_called()
+        self.assertEqual(self.sql("SELECT status FROM massage_shift_media"), [{"status": "protected"}])
+
+    @patch.object(cleanup, "sync_staff_archive")
+    def test_confirmed_legacy_repost_finishes_without_another_repost(self, sync_archive):
+        old = datetime(2026, 11, 29, 20)
+        self.seed_photo(101, 501, old)
+        self.sql(
+            """INSERT INTO massage_channel_posts(staff_id,channel_id,code,msg_id)
+                VALUES(7,%s,'029',601)""",
+            (massage_channel.CHANNEL_ID,),
+        )
+        self.sql(
+            """INSERT INTO massage_shift_media
+                (message_id,published_at,shift_start,status,replacement_message_id)
+                VALUES(501,%s,%s,'reposted',601)""",
+            (old, datetime(2026, 11, 29, 18)),
+        )
+        bot = Mock()
+        bot.delete_message.return_value = True
+        with (
+            patch.object(massage_channel, "refresh_directory"),
+            patch.object(massage_channel, "schedule_photo_attendance_refresh"),
+        ):
+            self.assertTrue(cleanup.run_once(bot))
+            self.sql("UPDATE massage_shift_cleanup_policy SET next_request_at=NULL")
+            self.assertTrue(cleanup.run_once(bot))
+        bot.send_photo.assert_not_called()
+        bot.delete_message.assert_called_once_with(int(massage_channel.CHANNEL_ID), 501, timeout=20)
+        self.assertEqual(self.sql("SELECT msg_id FROM massage_channel_posts"), [{"msg_id": 601}])
+        self.assertEqual(self.sql("SELECT status FROM massage_shift_media"), [{"status": "deleted"}])
 
     @patch.object(cleanup, "sync_staff_archive")
     def test_unmatched_previous_photo_is_deleted_without_archive_repost(self, sync_archive):
