@@ -111,6 +111,7 @@ def show(bot, chat_id, user_id, page=1, data=None, tracked=False):
             buttons.append(types.InlineKeyboardButton("下一页", callback_data=f"coupon:page:{page + 1}"))
     keyboard = types.InlineKeyboardMarkup(row_width=2)
     keyboard.add(*buttons)
+    keyboard.row(types.InlineKeyboardButton("‹ 返回服务菜单", callback_data="menu:home"))
     if tracked:
         return send_tracked(bot, chat_id, "\n".join(lines), reply_markup=keyboard)
     return bot.send_message(chat_id, "\n".join(lines), reply_markup=keyboard)
@@ -139,6 +140,7 @@ def show_vouchers(bot, chat_id, user_id):
         lines.append("更多优惠券请在小程序「我的」中查看。")
     keyboard = types.InlineKeyboardMarkup()
     keyboard.add(types.InlineKeyboardButton("返回邀请进度", callback_data="coupon:mine"))
+    keyboard.row(types.InlineKeyboardButton("‹ 返回服务菜单", callback_data="menu:home"))
     bot.send_message(chat_id, "\n".join(lines), reply_markup=keyboard)
 
 

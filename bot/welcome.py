@@ -21,6 +21,12 @@ SERVICES_URL = "https://t.me/haotianzhaopian_bot?startapp=services"
 PERSONAL_URL = "https://t.me/haotianzhaopian_bot?startapp=personal"
 MEMBERSHIP_URL = "https://t.me/haotianzhaopian_bot?startapp=membership"
 PHONE_URL = "https://t.me/haotianzhaopian_bot?startapp=phone"
+ADULT_URL = "https://t.me/haotianzhaopian_bot?startapp=adult_videos"
+MODEL_PHOTOS_URL = "https://t.me/haotianzhaopian_bot?startapp=model_photos"
+VILLAS_URL = "https://t.me/haotianzhaopian_bot?startapp=villas"
+APARTMENTS_URL = "https://t.me/haotianzhaopian_bot?startapp=apartments"
+RENTALS_URL = "https://t.me/haotianzhaopian_bot?startapp=rentals"
+SUBSCRIPTIONS_URL = "https://t.me/haotianzhaopian_bot?startapp=subscriptions"
 CONTACT_URL = "https://t.me/haotian99988866"
 CHANNEL_URL = "https://t.me/haotianyl99988866"
 BOT_URL = "https://t.me/haotianzhaopian_bot"
@@ -32,10 +38,15 @@ SHARE_URL = (
 )
 
 HOME_TEXT = (
-    "🎁 邀请5位好友各留存7天，可得 $20 代金券！\n\n"
-    "优惠券功能正在开发中，敬请期待。"
+    "👋 欢迎来到昊天生活服务\n\n"
+    "🎬 影音娱乐：观影、短剧、成人观影、写真、音乐\n"
+    "🏠 生活服务：酒店、别墅、公寓、租车\n"
+    "📰 资讯订阅：东南亚大事件与提醒\n"
+    "💳 便民服务：会员、话费及账户\n\n"
+    "🎁 邀请活动暂未开放，可查看规则和优惠券。"
 )
-ACTIVE_HOME_TEXT = "🎁 邀请5位好友各留存7天，可得 $20 代金券！点击下方按钮查看邀请进度。"
+ACTIVE_HOME_TEXT = HOME_TEXT.replace(
+    "邀请活动暂未开放，可查看规则和优惠券。", "邀请活动已开放，点击下方按钮查看邀请进度和优惠券。")
 
 PROMO_TEXT = (
     "📢 <b>最新活动</b>\n\n"
@@ -129,23 +140,38 @@ MENU_CATEGORIES = {
         (
             ("影视观影", MOVIES_URL),
             ("短剧合集", SHORT_DRAMAS_URL),
+            ("成人观影", ADULT_URL),
+            ("模特写真", MODEL_PHOTOS_URL),
             ("在线音乐", MUSIC_URL),
         ),
     ),
-    "news": (
-        "资讯与提醒",
+    "stay": (
+        "生活服务",
         (
-            ("昊天大事件", NEWS_URL),
+            ("酒店推荐", HOTELS_URL),
+            ("西港别墅", VILLAS_URL),
+            ("西港公寓", APARTMENTS_URL),
+            ("金边/西港租车", RENTALS_URL),
+            ("会所出勤", VENUE_URL),
+            ("西港外送", DELIVERY_URL),
+        ),
+    ),
+    "news": (
+        "资讯订阅",
+        (
+            ("东南亚大事件", NEWS_URL),
+            ("订阅管理", SUBSCRIPTIONS_URL),
             ("新闻订阅", "callback:news:menu"),
             ("出勤提醒", "callback:sub:menu"),
         ),
     ),
     "services": (
-        "充值服务",
+        "会员与话费",
         (
             ("Telegram会员", MEMBERSHIP_URL),
             ("话费充值", PHONE_URL),
             ("余额充值", RECHARGE_URL),
+            ("我的账户", PERSONAL_URL),
             ("服务中心", SERVICES_URL),
         ),
     ),
@@ -172,7 +198,19 @@ def _menu_button(label, destination, user_id=None):
 
 def home_keyboard(user_id=None):
     keyboard = types.InlineKeyboardMarkup()
-    keyboard.add(types.InlineKeyboardButton("领取代金券", callback_data="coupon:mine"))
+    keyboard.row(
+        types.InlineKeyboardButton("🎬 影音娱乐", callback_data="menu:category:media"),
+        types.InlineKeyboardButton("🏠 生活服务", callback_data="menu:category:stay"),
+    )
+    keyboard.row(
+        types.InlineKeyboardButton("📰 资讯订阅", callback_data="menu:category:news"),
+        types.InlineKeyboardButton("💳 会员话费", callback_data="menu:category:services"),
+    )
+    keyboard.row(types.InlineKeyboardButton("🎁 邀请与优惠券", callback_data="coupon:mine"))
+    keyboard.row(
+        types.InlineKeyboardButton("📱 打开小程序", url=MINIAPP_URL),
+        types.InlineKeyboardButton("💬 联系昊天", url=CONTACT_URL),
+    )
     return keyboard
 
 

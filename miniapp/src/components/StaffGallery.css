@@ -9,7 +9,7 @@
 .staff-open { display: block; padding: 0; width: 100%; border: 0; background: none; text-align: left; }
 .staff-cover { position: relative; aspect-ratio: 3 / 4; background: var(--ink-surface); display: grid; place-items: center; overflow: hidden; }
 .staff-cover img { width: 100%; height: 100%; object-fit: cover; }
-.staff-cover > span:not(.staff-attendance-overlay) { color: var(--ink-muted); font-size: 11px; text-align: center; }
+.staff-cover > span:not(.staff-attendance-overlay):not(.mingxi-board-badge):not(.mingxi-subscribed-badge) { color: var(--ink-muted); font-size: 11px; text-align: center; }
 .staff-attendance-overlay { position: absolute; left: 0; right: 0; bottom: 0; padding: 22px 6px 9px; background: linear-gradient(transparent, #202734c9); color: #fff; font-size: 11px; line-height: 1.5; text-align: center; pointer-events: none; }
 .staff-attendance-overlay.is-on-duty { background: linear-gradient(transparent, #386c52de); }
 .staff-card-info { padding: 9px; display: grid; gap: 4px; }
@@ -341,18 +341,20 @@
   z-index: 1;
   max-width: calc(100% - 16px);
   padding: 3px 7px;
+  border: 1px solid #d5bc92;
   border-radius: 999px;
-  background: #1d2433d9;
-  color: #fff;
-  font-size: 10px;
-  font-weight: 650;
-  line-height: 1.4;
+  background: #fff8eb;
+  color: #513916;
+  box-shadow: 0 1px 5px #29221836;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.3;
   pointer-events: none;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.mingxi-photo-gallery.mingxi-duty-grid .mingxi-board-badge { top: 6px; left: 6px; font-size: 9px; padding: 2px 6px; }
+.mingxi-photo-gallery.mingxi-duty-grid .mingxi-board-badge { top: 6px; left: 6px; }
 .mingxi-thumb-strip {
   display: flex;
   gap: 8px;
@@ -428,8 +430,8 @@
   top: 8px;
   right: 8px;
 }
-.mingxi-photo-gallery.mingxi-album-grid .mingxi-board-badge {
-  max-width: calc(100% - 72px);
+.mingxi-photo-gallery .mingxi-board-badge + .mingxi-subscribed-badge {
+  top: 34px;
 }
 .mingxi-subscribed-bar {
   position: fixed;

@@ -10,10 +10,12 @@ import { mediaUrl, tenantHeaders } from '../utils/tenant'
 import { rememberModuleScroll, useModuleScroll, useModuleState } from '../utils/moduleState'
 import usePagedCatalog from '../utils/usePagedCatalog'
 import { modelMediaPath, modelPhotoId, requestModelPhoto } from '../utils/modelPhotos'
+import './MovieList.css'
 import './ModelPhotos.css'
 import '../components/CatalogSearch.css'
 
 const itemKey = item => item.id
+const filters = [['all', '全部作品'], ['photos', '写真图集'], ['videos', '影像视频']]
 const photoSrc = (item, retry = 0) => mediaUrl(modelMediaPath(API_BASE_URL, item.url, retry))
 const mediaSrc = path => mediaUrl(modelMediaPath(API_BASE_URL, path))
 const counts = item => `${item.photo_count} 张照片 · ${item.video_count} 个视频`
@@ -46,7 +48,7 @@ export default function ModelPhotos() {
   useEffect(() => bindBackButton(() => navigate(confirmed && detail ? '/model-photos' : '/services')),
     [navigate, confirmed, detail])
 
-  if (!confirmed) return <main className="model-photos-page">
+  if (!confirmed) return <main className="model-photos-page model-entry-page">
     <PortfolioHeader />
     <section className="model-entry">
       <span className="model-eyebrow">PHOTOGRAPHY & FILM</span>
@@ -73,24 +75,26 @@ function ModelPhotoList() {
   const data = catalog.data || { items: [], total: 0, has_more: false }
   useModuleScroll('modelPhotos', catalog.ready)
   return <main className="model-photos-page">
-    <PortfolioHeader>
-      <form className="model-search catalog-search" role="search" onSubmit={event => {
+    <AccountHeader>
+      <form className="movie-search catalog-search" role="search" onSubmit={event => {
         event.preventDefault(); setQuery(queryInput.trim()); searchRef.current?.blur()
       }}>
         <ModuleIcon name="search" />
         <input ref={searchRef} type="search" aria-label="搜索模特、作品标题或说明" placeholder="搜索模特、作品"
           value={queryInput} maxLength={50} enterKeyHint="search" onChange={event => setQueryInput(event.target.value)} />
-        {queryInput && <button className="model-search-clear" type="button" aria-label="清空写真搜索"
+        {queryInput && <button type="button" aria-label="清空写真搜索"
           onClick={() => { setQueryInput(''); setQuery('') }}>×</button>}
         <button type="submit">搜索</button>
       </form>
-    </PortfolioHeader>
-    <div className="model-catalog-toolbar">
-      <nav className="model-filters" aria-label="作品分类">
-        {[['all', '全部作品'], ['photos', '写真图集'], ['videos', '影像视频']].map(([value, label]) =>
+      <nav className="movie-categories" aria-label="作品分类">
+        {filters.map(([value, label]) =>
           <button type="button" key={value} aria-pressed={kind === value} onClick={() => setKind(value)}>{label}</button>)}
       </nav>
-      <span className="model-total" aria-live="polite">{catalog.loading ? '读取中…' : catalog.error && !catalog.ready ? '加载失败' : `${data.total} 组作品`}</span>
+    </AccountHeader>
+    <div className="movie-section-heading"><div>
+      <h1>{query ? `“${query}”的搜索结果` : filters.find(([value]) => value === kind)?.[1] || '全部作品'}</h1>
+      <p aria-live="polite">{catalog.loading ? '读取中…' : catalog.error && !catalog.ready ? '加载失败' : `${data.total} 组作品`}</p>
+    </div>
     </div>
     {catalog.loading ? <div className="model-gallery model-skeleton" role="status" aria-label="正在加载作品">
       {Array.from({ length: 6 }, (_, index) => <div className="model-skeleton-card" key={index} />)}

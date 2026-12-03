@@ -23,7 +23,7 @@ import ContactProfileNotice from './components/ContactProfileNotice'
 import AppNavigation from './components/AppNavigation'
 import MusicPlayer from './components/MusicPlayer'
 import { isTenantEntry } from './utils/tenant'
-import { modules, serviceFeeds } from './utils/modules'
+import { botServiceRoutes, modules, serviceFeeds } from './utils/modules'
 import TenantGate from './components/TenantGate'
 import AnalyticsTracker from './components/AnalyticsTracker'
 import './App.css'
@@ -51,7 +51,7 @@ function StartParamRedirect() {
       navigate(`/?module=venue&venue=${staffMatch[1]}&album=1&staff=${staffMatch[2]}`, { replace: true })
       return
     }
-    const target = modules.find(item => item.startParam === param && param)
+    const target = [...modules, ...botServiceRoutes].find(item => item.startParam === param && param)
     if (target) navigate(target.path, { replace: true })
   }, [navigate])
   return null

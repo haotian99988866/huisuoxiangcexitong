@@ -613,7 +613,7 @@ class CouponAccessTests(unittest.TestCase):
         self.assertIn("目前尚无通过专属链接加入的好友。", text)
         self.assertLess(len(text), 300)
         rows = bot.send_message.call_args.kwargs["reply_markup"].keyboard
-        self.assertEqual([len(row) for row in rows], [2, 2])
+        self.assertEqual([len(row) for row in rows], [2, 2, 1])
         buttons = [button for row in rows for button in row]
         self.assertTrue(any(button.callback_data == "coupon:link" for button in buttons))
         self.assertTrue(any(button.callback_data == "coupon:mine" for button in buttons))
@@ -625,7 +625,7 @@ class CouponAccessTests(unittest.TestCase):
             coupon_bot.show(bot, 456, 456)
         self.assertIn("请先加入频道", bot.send_message.call_args.args[1])
         rows = bot.send_message.call_args.kwargs["reply_markup"].keyboard
-        self.assertEqual([len(row) for row in rows], [2, 2])
+        self.assertEqual([len(row) for row in rows], [2, 2, 1])
         buttons = [button for row in rows for button in row]
         self.assertTrue(any(button.url == "https://t.me/haotianyl99988866" for button in buttons))
         self.assertFalse(any(button.callback_data == "coupon:link" for button in buttons))
@@ -689,7 +689,7 @@ class CouponAccessTests(unittest.TestCase):
             buttons = [button.callback_data for row in bot.send_message.call_args.kwargs["reply_markup"].keyboard for button in row]
             self.assertIn("coupon:page:2", buttons)
             rows = bot.send_message.call_args.kwargs["reply_markup"].keyboard
-            self.assertEqual([len(row) for row in rows], [2, 2, 1])
+            self.assertEqual([len(row) for row in rows], [2, 2, 1, 1])
             self.assertEqual((rows[1][1].text, rows[1][1].url),
                              ("联系昊天", "https://t.me/haotian99988866"))
             coupon_bot.show(bot, 456, 456, page=2)
@@ -779,7 +779,7 @@ class CouponAccessTests(unittest.TestCase):
             data["link"] = {"status": "ready"}
             self.assertTrue(coupon_bot.show_start(bot, 456, 456))
             self.assertIn("活动暂未开放", send.call_args.args[2])
-            self.assertEqual([len(row) for row in send.call_args.kwargs["reply_markup"].keyboard], [2, 1])
+            self.assertEqual([len(row) for row in send.call_args.kwargs["reply_markup"].keyboard], [2, 1, 1])
             member.assert_not_called()
 
     def test_bot_voucher_page_shows_expired_and_redeemed_status(self):

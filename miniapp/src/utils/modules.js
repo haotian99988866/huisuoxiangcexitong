@@ -12,6 +12,11 @@ export const serviceFeeds = [
   { key: 'rentals', label: '金边/西港租车', icon: 'rentals', path: '/services/rentals', startParam: 'rentals' },
 ]
 
+export const botServiceRoutes = [
+  { startParam: 'adult_videos', path: '/services/adult' },
+  { startParam: 'model_photos', path: '/model-photos' },
+]
+
 export const modules = [
   { key: 'media', label: '影音', path: '/movies', startParam: 'media', group: 'content', description: '电影与音乐，一站浏览' },
   { key: 'venue', label: '会所', icon: '🏠', path: '/?module=venue', startParam: 'venue', group: 'content', common: true, description: '当班出勤与技师资料' },

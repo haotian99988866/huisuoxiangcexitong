@@ -243,9 +243,8 @@ def handle_fixed_menu(message):
         elif message.text == "使用指南":
             send_help(bot, message.chat.id)
         elif message.text == menu_messages.INVITE_BUTTON:
-            from coupon_bot import show_start
-            if not show_start(bot, message.chat.id, message.from_user.id):
-                send_welcome(bot, message.chat.id, message.from_user.id)
+            from coupon_bot import show
+            show(bot, message.chat.id, message.from_user.id, tracked=True)
         else:
             send_menu_link(bot, message.chat.id, message.from_user.id, message.text)
     except ValueError as error:

@@ -15,10 +15,14 @@ class WelcomeTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def test_main_menu_only_shows_coupon_entry_and_legacy_categories_remain(self):
+    def test_main_menu_shows_service_categories_and_coupon(self):
         buttons = [button for row in welcome.home_keyboard().keyboard for button in row]
-        self.assertEqual([(button.text, button.callback_data) for button in buttons],
-                         [("领取代金券", "coupon:mine")])
+        self.assertEqual([len(row) for row in welcome.home_keyboard().keyboard], [2, 2, 1, 2])
+        self.assertEqual([button.callback_data for button in buttons if button.callback_data],
+                         ["menu:category:media", "menu:category:stay", "menu:category:news",
+                          "menu:category:services", "coupon:mine"])
+        self.assertEqual([button.url for button in buttons if button.url],
+                         [welcome.MINIAPP_URL, welcome.CONTACT_URL])
         all_destinations = {
             welcome.SHARE_URL if destination == "share" else destination
             for _, entries in welcome.MENU_CATEGORIES.values()
@@ -29,13 +33,12 @@ class WelcomeTests(unittest.TestCase):
             welcome.SHORT_DRAMAS_URL, welcome.NEWS_URL, welcome.RECHARGE_URL,
             welcome.SERVICES_URL, welcome.MOVIES_URL, welcome.PERSONAL_URL,
             welcome.CONTACT_URL, welcome.CHANNEL_URL, welcome.MEMBERSHIP_URL,
-            welcome.PHONE_URL, "callback:news:menu", "callback:sub:menu", "callback:coupon:mine", welcome.SHARE_URL,
+            welcome.PHONE_URL, welcome.ADULT_URL, welcome.MODEL_PHOTOS_URL,
+            welcome.VILLAS_URL, welcome.APARTMENTS_URL, welcome.RENTALS_URL,
+            welcome.SUBSCRIPTIONS_URL, "callback:news:menu", "callback:sub:menu",
+            "callback:coupon:mine", welcome.SHARE_URL,
         }.issubset(all_destinations))
-        self.assertIn("邀请5位好友", welcome.HOME_TEXT)
-        self.assertIn("留存7天", welcome.HOME_TEXT)
-        self.assertIn("$20", welcome.HOME_TEXT)
-        self.assertIn("优惠券功能正在开发中", welcome.HOME_TEXT)
-        self.assertNotIn("会所出勤", welcome.HOME_TEXT)
+        self.assertIn("活动暂未开放", welcome.HOME_TEXT)
         self.assertIn("【新闻订阅】", welcome.HELP_TEXT)
         self.assertEqual(len(welcome.sub_keyboard().keyboard), 1)
         self.assertEqual(len(welcome.sub_keyboard().keyboard[0]), 2)
@@ -95,7 +98,8 @@ class WelcomeTests(unittest.TestCase):
         self.assertEqual(options["parse_mode"], "HTML")
         self.assertTrue(options["disable_web_page_preview"])
         inline_markup = json.loads(options["reply_markup"].to_json())
-        self.assertEqual(inline_markup["inline_keyboard"], [[{"text": "领取代金券", "callback_data": "coupon:mine"}]])
+        self.assertEqual(inline_markup["inline_keyboard"][2],
+                         [{"text": "🎁 邀请与优惠券", "callback_data": "coupon:mine"}])
         bot.edit_message_reply_markup.assert_not_called()
         bot.delete_message.assert_called_once_with(123, 455, timeout=20)
 
@@ -132,7 +136,7 @@ class WelcomeTests(unittest.TestCase):
 
         bot.send_message.assert_not_called()
         bot.edit_message_text.assert_called_once()
-        self.assertIn("资讯与提醒", bot.edit_message_text.call_args.args[0])
+        self.assertIn("资讯订阅", bot.edit_message_text.call_args.args[0])
         markup = bot.edit_message_text.call_args.kwargs["reply_markup"]
         callbacks = [button.callback_data for row in markup.keyboard for button in row]
         self.assertIn("news:menu", callbacks)
@@ -176,15 +180,9 @@ class WelcomeTests(unittest.TestCase):
         message = SimpleNamespace(text=menu_messages.INVITE_BUTTON, chat=SimpleNamespace(id=123),
                                   from_user=SimpleNamespace(id=123))
         self.assertTrue(welcome.is_menu_message(message))
-        with patch("main.touch_user"), patch("coupon_bot.show_start", return_value=True) as show, \
-                patch("main.send_welcome") as fallback:
+        with patch("main.touch_user"), patch("coupon_bot.show") as show:
             main.handle_fixed_menu(message)
-        show.assert_called_once_with(main.bot, 123, 123)
-        fallback.assert_not_called()
-        with patch("main.touch_user"), patch("coupon_bot.show_start", return_value=False), \
-                patch("main.send_welcome") as fallback:
-            main.handle_fixed_menu(message)
-        fallback.assert_called_once_with(main.bot, 123, 123)
+        show.assert_called_once_with(main.bot, 123, 123, tracked=True)
         self.assertFalse(welcome.is_menu_message(
             SimpleNamespace(text=menu_messages.INVITE_BUTTON, reply_to_message=object())))
 
@@ -201,7 +199,8 @@ class WelcomeTests(unittest.TestCase):
         bot.edit_message_text.assert_called_once()
         self.assertEqual(bot.edit_message_text.call_args.args[0], welcome.HOME_TEXT)
         markup = json.loads(bot.edit_message_text.call_args.kwargs["reply_markup"].to_json())
-        self.assertEqual(markup["inline_keyboard"], [[{"text": "领取代金券", "callback_data": "coupon:mine"}]])
+        self.assertEqual(markup["inline_keyboard"][2],
+                         [{"text": "🎁 邀请与优惠券", "callback_data": "coupon:mine"}])
 
     def test_return_home_does_not_claim_active_campaign_is_in_development(self):
         bot = Mock()
@@ -212,6 +211,24 @@ class WelcomeTests(unittest.TestCase):
             welcome.show_screen(bot, call)
         self.assertIn("查看邀请进度", bot.edit_message_text.call_args.args[0])
         self.assertNotIn("开发中", bot.edit_message_text.call_args.args[0])
+
+    def test_coupon_screen_has_service_menu_in_each_activity_state(self):
+        import coupon_bot
+        data = {"enabled": False, "link": None, "eligible": 0, "retaining": 0,
+                "estimated_at": None, "invite_total": 0, "voucher_total": 0,
+                "invites": [], "vouchers": []}
+        bot = Mock()
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled), patch.object(
+                    coupon_bot.campaign, "participant_status", return_value=True):
+                data["enabled"] = enabled
+                coupon_bot.show(bot, 123, 123, data=data)
+                markup = bot.send_message.call_args.kwargs["reply_markup"]
+                self.assertEqual(markup.keyboard[-1][0].callback_data, "menu:home")
+                callbacks = [button.callback_data for row in markup.keyboard for button in row]
+                self.assertIn("coupon:mine", callbacks)
+                self.assertIn("coupon:vouchers", callbacks)
+                self.assertEqual("活动暂未开放。" in bot.send_message.call_args.args[1], not enabled)
 
     def test_command_history_handler_runs_before_start_and_continues_dispatch(self):
         import main
