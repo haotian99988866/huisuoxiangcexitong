@@ -33,7 +33,7 @@ ROWS = (
     tuple((text, url) for text, url, _, _ in BUTTON_ROWS[3]),
 )
 HEADING = "👇 点击下方文字，立即进入"
-INTERVAL = 20
+TURN_INTERVAL = 3
 
 
 def utf16_length(text):
@@ -117,12 +117,13 @@ def enqueue(message):
         conn.close()
 
 
-def claim():
+def claim(prefer_recent=True):
     conn = get_conn()
     try:
         with conn.cursor() as cur:
+            recent = "(created_at>=CURRENT_TIMESTAMP - INTERVAL 5 MINUTE) DESC," if prefer_recent else ""
             cur.execute("SELECT * FROM channel_text_navigation_jobs WHERE status='queued'"
-                        " ORDER BY created_at,chat_id,message_id LIMIT 1 FOR UPDATE")
+                        f" ORDER BY {recent}created_at,chat_id,message_id LIMIT 1 FOR UPDATE")
             job = cur.fetchone()
             if job:
                 cur.execute("UPDATE channel_text_navigation_jobs SET status='reading' WHERE chat_id=%s AND message_id=%s",
@@ -145,18 +146,13 @@ def update(job, status, error=None, result_id=None):
         conn.close()
 
 
-def reserve():
+def remaining_delay():
     conn = get_conn()
     try:
         with conn.cursor() as cur:
-            cur.execute("SELECT not_before FROM channel_text_navigation_policy WHERE id=1 FOR UPDATE")
+            cur.execute("SELECT not_before FROM channel_text_navigation_policy WHERE id=1")
             deadline = cur.fetchone()["not_before"]
-            now = time.time()
-            if deadline <= now:
-                cur.execute("UPDATE channel_text_navigation_policy SET not_before=%s WHERE id=1",
-                            (now + INTERVAL,))
-        conn.commit()
-        return max(0, deadline - now)
+        return max(0, deadline - time.time())
     finally:
         conn.close()
 
@@ -174,7 +170,7 @@ def postpone(seconds):
 
 async def request(operation):
     while True:
-        delay = reserve()
+        delay = remaining_delay()
         if delay <= 0:
             break
         await asyncio.sleep(min(delay, 30))
@@ -278,6 +274,7 @@ async def worker():
     client = _client()
     channels = {}
     recover_needed = False
+    turn = 0
     try:
         recover_jobs()
         await client.connect()
@@ -296,7 +293,7 @@ async def worker():
                 if not client.is_connected():
                     await client.connect()
                     channels.clear()
-                job = claim()
+                job = claim(prefer_recent=turn < 3)
                 if not job:
                     await asyncio.sleep(2)
                     continue
@@ -331,6 +328,12 @@ async def worker():
                 recover_needed = True
                 logger.exception("Text navigation database unavailable")
                 await asyncio.sleep(30)
+            finally:
+                if job:
+                    turn = (turn + 1) % 4
+                    if not recover_needed:
+                        postpone(TURN_INTERVAL)
+                    await asyncio.sleep(TURN_INTERVAL)
     finally:
         await client.disconnect()
 

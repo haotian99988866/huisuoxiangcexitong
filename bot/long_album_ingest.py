@@ -60,22 +60,45 @@ MMB520A_SOURCE = AlbumSource(1741998364, "mmb520a", 4474230570, "jpmtTG",
 KOREAN_LIVE_SOURCE = AlbumSource(
     3737184371, "hgllju007nni2yy60u", 3838356684, "hgsjtg",
     "long-album-ingest-3737184371.sqlite3",
-    deduplicate=False, include_single=True, live_only=True,
+    deduplicate=False, include_single=True,
 )
 HUSRFH_SOURCE = AlbumSource(
     4398851169, "husrfh858ksahfhplsg", 4358728930, "dydsjdm",
     "long-album-ingest-4398851169.sqlite3",
-    deduplicate=False, min_duration=None, include_single=True, live_only=True,
+    deduplicate=False, min_duration=None, include_single=True,
     reject_caption_contacts=True,
 )
 XIUWU_SOURCE = AlbumSource(
     3844298356, "xiuwu18t8o1ltyech", 4358728930, "dydsjdm",
     "long-album-ingest-3844298356.sqlite3",
-    deduplicate=False, min_duration=None, include_single=True, live_only=True,
+    deduplicate=False, min_duration=None, include_single=True,
+    reject_caption_contacts=True,
+)
+YHF_SOURCE = AlbumSource(
+    4434651271, "yhf542ramwwblniz", 2658880747, "haotianyl299988866",
+    "long-album-ingest-4434651271.sqlite3",
+    deduplicate=False, min_duration=None, include_single=True,
+    reject_caption_contacts=True,
+)
+OOPLKMM_SOURCE = AlbumSource(
+    4333250715, "ooplkmm001aibxdygbgl", 4345293784, "rhgqTg",
+    "long-album-ingest-4333250715.sqlite3",
+    deduplicate=False, include_single=True, reject_caption_contacts=True,
+)
+TBHEJIE_SOURCE = AlbumSource(
+    3820937006, "tbhejie6u9yrx62s", 4345293784, "rhgqTg",
+    "long-album-ingest-3820937006.sqlite3",
+    deduplicate=False, include_single=True, reject_caption_contacts=True,
+)
+MMK_SOURCE = AlbumSource(
+    2137757879, "MMK66888", 4275947981, "gcthTg",
+    "long-album-ingest-2137757879.sqlite3",
+    deduplicate=False, min_duration=None, include_single=True,
     reject_caption_contacts=True,
 )
 SOURCES = (ORIGINAL_SOURCE, AV688_SOURCE, VIDEOS_HD_SOURCE, ORZMD_SOURCE, MMB520A_SOURCE,
-           KOREAN_LIVE_SOURCE, HUSRFH_SOURCE, XIUWU_SOURCE)
+           KOREAN_LIVE_SOURCE, HUSRFH_SOURCE, XIUWU_SOURCE, YHF_SOURCE,
+           OOPLKMM_SOURCE, TBHEJIE_SOURCE, MMK_SOURCE)
 
 
 class SourceValidationError(ValueError):

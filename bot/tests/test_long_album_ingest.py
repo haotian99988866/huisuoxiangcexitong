@@ -60,7 +60,7 @@ class AlbumTests(unittest.IsolatedAsyncioTestCase):
         return self.store.connection.execute("SELECT * FROM album_jobs").fetchone()
 
     def use_live_source(self, config=ingest.KOREAN_LIVE_SOURCE):
-        self.store.config = config
+        self.store.config = replace(config, live_only=True)
         self.source.id = self.store.config.source_id
         with self.store.connection:
             self.store.connection.execute("DELETE FROM album_progress")
@@ -75,7 +75,7 @@ class AlbumTests(unittest.IsolatedAsyncioTestCase):
         state = self.store.progress_row()
         self.assertEqual((state["boundary"], state["history"], state["live"], state["complete"]),
                          (10, 10, 10, 1))
-        restarted = ingest.AlbumStore(self.path, config=ingest.KOREAN_LIVE_SOURCE, recover=True)
+        restarted = ingest.AlbumStore(self.path, config=self.store.config, recover=True)
         try:
             with patch.object(ingest.time, "time", return_value=activation + 100):
                 restarted.initialize(99)
@@ -86,6 +86,66 @@ class AlbumTests(unittest.IsolatedAsyncioTestCase):
         self.client.iter_messages = AsyncMock()
         await ingest.scan_source(self.client, self.source, self.store, historical=True)
         self.client.iter_messages.assert_not_called()
+
+    async def test_today_sources_collect_history_and_preserve_jobs_on_restart(self):
+        for config in (ingest.KOREAN_LIVE_SOURCE, ingest.HUSRFH_SOURCE, ingest.XIUWU_SOURCE,
+                       ingest.YHF_SOURCE, ingest.OOPLKMM_SOURCE, ingest.TBHEJIE_SOURCE,
+                       ingest.MMK_SOURCE):
+            with self.subTest(source=config.source_username):
+                path = self.path.with_name(f"{config.source_id}.sqlite3")
+                store = ingest.AlbumStore(path, config=config)
+                try:
+                    store.initialize(10)
+                    store.set_enabled(True)
+                    store.request = self.store.request
+                    with store.connection:
+                        store.connection.execute(
+                            "INSERT INTO service_settings VALUES('activation_at',?)"
+                            " ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                            (datetime.now(timezone.utc).timestamp(),))
+                    messages = [video(1, 1201 if config.min_duration else 1), video(2, 1)]
+                    source = SimpleNamespace(id=config.source_id, noforwards=False)
+
+                    async def iterate(channel, **options):
+                        self.assertEqual(options["min_id"], 0)
+                        self.assertEqual(options["max_id"], 11)
+                        for message in messages:
+                            yield message
+
+                    self.client.iter_messages = iterate
+                    self.client.forward_messages.reset_mock()
+                    with patch.object(ingest, "complete_album", AsyncMock(return_value=messages)):
+                        await ingest.scan_source(self.client, source, store, historical=True)
+                        job = store.pending_album()
+                        self.assertIsNotNone(job)
+                        self.assertEqual(job["historical"], 1)
+                        await ingest.publish_album(self.client, source, self.target, store, job)
+                    self.assertEqual(self.client.forward_messages.await_args.args[1], [1, 2])
+                    messages = [
+                        video(3, 1201 if config.min_duration else 1, group=56,
+                              caption="https://example.test"),
+                        video(4, 1, group=56),
+                    ]
+                    with store.connection:
+                        store.connection.execute(
+                            "INSERT INTO album_jobs(group_id,message_ids,historical) VALUES(56,'[3,4]',1)")
+                    with patch.object(ingest, "complete_album", AsyncMock(return_value=messages)):
+                        await ingest.publish_album(
+                            self.client, source, self.target, store, store.pending_album())
+                    status = store.connection.execute(
+                        "SELECT status FROM album_jobs WHERE group_id=56").fetchone()[0]
+                    self.assertEqual(status, "skipped" if config.reject_caption_contacts else "sent")
+                finally:
+                    store.close()
+                restarted = ingest.AlbumStore(path, config=config, recover=True)
+                try:
+                    restarted.initialize(99)
+                    self.assertEqual(restarted.progress_row()["boundary"], 10)
+                    self.assertIsNone(restarted.pending_album())
+                    self.assertEqual(restarted.connection.execute(
+                        "SELECT COUNT(*) FROM album_jobs").fetchone()[0], 2)
+                finally:
+                    restarted.close()
 
     async def test_live_only_scans_new_single_video_and_forwards_it(self):
         self.use_live_source()
@@ -261,49 +321,55 @@ class AlbumTests(unittest.IsolatedAsyncioTestCase):
         self.client.forward_messages.assert_not_awaited()
 
     async def test_photo_source_forwards_photo_albums_and_short_videos(self):
-        self.store.config = ingest.MMB520A_SOURCE
-        self.source.id = self.store.config.source_id
-        for photos_only in (False, True):
-            with self.subTest(photos_only=photos_only):
-                with self.store.connection:
-                    self.store.connection.execute("DELETE FROM album_jobs")
-                for message in self.messages:
+        for config in (ingest.MMB520A_SOURCE, ingest.MMK_SOURCE):
+            self.store.config = config
+            self.source.id = config.source_id
+            for photos_only in (False, True):
+                with self.subTest(source=config.source_username, photos_only=photos_only):
+                    with self.store.connection:
+                        self.store.connection.execute("DELETE FROM album_jobs")
+                    self.messages = [video(11, 10, caption="原文"), video(12, 10)]
                     if photos_only:
-                        message.document = None
-                        message.media = types.MessageMediaPhoto(photo=SimpleNamespace(id=message.id))
-                    else:
-                        message.document.attributes[0].duration = 10
-                await ingest.publish_album(
-                    self.client, self.source, self.target, self.store, self.enqueue())
-                self.assertEqual(self.row()["status"], "sent")
+                        for message in self.messages:
+                            message.document = None
+                            message.media = types.MessageMediaPhoto(photo=SimpleNamespace(id=message.id))
+                    await ingest.publish_album(
+                        self.client, self.source, self.target, self.store, self.enqueue())
+                    self.assertEqual(self.row()["status"], "sent")
 
     async def test_photo_source_scans_and_forwards_single_media_but_not_text(self):
-        self.store.config = ingest.MMB520A_SOURCE
-        self.source.id = self.store.config.source_id
         photo = SimpleNamespace(
             id=1, grouped_id=None, document=None,
             media=types.MessageMediaPhoto(photo=SimpleNamespace(id=1)),
-            date=self.messages[0].date)
+            message="", entities=[], date=self.messages[0].date)
         short = video(2, 5, group=None)
         text = SimpleNamespace(
-            id=3, grouped_id=None, document=None, media=None, date=photo.date)
+            id=3, grouped_id=None, document=None, media=None,
+            message="纯文字", entities=[], date=photo.date)
 
         async def iterate(source, **options):
             for item in (photo, short, text):
                 yield item
 
         self.client.iter_messages = iterate
-        await ingest.scan_source(self.client, self.source, self.store, historical=True)
-        jobs = self.store.connection.execute("SELECT * FROM album_jobs ORDER BY rowid").fetchall()
-        self.assertEqual({row["group_id"] for row in jobs}, {-1, -2})
-        for job in jobs:
-            ident = -job["group_id"]
-            self.client.get_messages.return_value = [photo if ident == 1 else short]
-            self.client.forward_messages.return_value = [SimpleNamespace(id=100 + ident)]
-            await ingest.publish_album(self.client, self.source, self.target, self.store, job)
-        self.assertEqual(self.store.connection.execute(
-            "SELECT COUNT(*) FROM album_jobs WHERE status='sent'").fetchone()[0], 2)
-        self.assertEqual(self.store.progress_row()["history"], 3)
+        for config in (ingest.MMB520A_SOURCE, ingest.MMK_SOURCE):
+            with self.subTest(source=config.source_username):
+                self.store.config = config
+                self.source.id = config.source_id
+                with self.store.connection:
+                    self.store.connection.execute("DELETE FROM album_jobs")
+                    self.store.connection.execute("UPDATE album_progress SET history=0,complete=0")
+                await ingest.scan_source(self.client, self.source, self.store, historical=True)
+                jobs = self.store.connection.execute("SELECT * FROM album_jobs ORDER BY rowid").fetchall()
+                self.assertEqual({row["group_id"] for row in jobs}, {-1, -2})
+                for job in jobs:
+                    ident = -job["group_id"]
+                    self.client.get_messages.return_value = [photo if ident == 1 else short]
+                    self.client.forward_messages.return_value = [SimpleNamespace(id=100 + ident)]
+                    await ingest.publish_album(self.client, self.source, self.target, self.store, job)
+                self.assertEqual(self.store.connection.execute(
+                    "SELECT COUNT(*) FROM album_jobs WHERE status='sent'").fetchone()[0], 2)
+                self.assertEqual(self.store.progress_row()["history"], 3)
 
     async def test_original_sources_still_ignore_single_media_and_short_albums(self):
         batch = [video(1, 2000, group=None), video(2, 5), video(3, 10)]
@@ -317,29 +383,36 @@ class AlbumTests(unittest.IsolatedAsyncioTestCase):
             await ingest.scan_source(self.client, self.source, self.store, historical=True)
         self.assertIsNone(self.store.pending_album())
 
-    async def test_videos_hd_single_videos_require_strictly_more_than_twenty_minutes(self):
-        self.store.config = ingest.VIDEOS_HD_SOURCE
-        self.source.id = self.store.config.source_id
-        short = video(1, 1200, group=None)
-        long = video(2, 1201, group=None)
+    async def test_long_single_video_sources_require_strictly_more_than_twenty_minutes(self):
+        for config in (ingest.VIDEOS_HD_SOURCE, ingest.OOPLKMM_SOURCE, ingest.TBHEJIE_SOURCE):
+            with self.subTest(source=config.source_username):
+                self.store.config = config
+                self.source.id = config.source_id
+                with self.store.connection:
+                    self.store.connection.execute("DELETE FROM album_jobs")
+                    self.store.connection.execute("UPDATE album_progress SET history=0,complete=0")
+                short = video(1, 1200, group=None)
+                long = video(2, 1201, group=None)
 
-        async def iterate(source, **options):
-            yield short
-            yield long
+                async def iterate(source, **options):
+                    yield short
+                    yield long
 
-        self.client.iter_messages = iterate
-        await ingest.scan_source(self.client, self.source, self.store, historical=True)
-        job = self.store.pending_album()
-        self.assertEqual(job["group_id"], -2)
-        self.assertEqual(json.loads(job["message_ids"]), [2])
-        self.assertEqual(self.store.connection.execute("SELECT COUNT(*) FROM album_jobs").fetchone()[0], 1)
-        self.client.get_messages.return_value = [long]
-        self.client.forward_messages.return_value = [SimpleNamespace(id=102)]
-        await ingest.publish_album(self.client, self.source, self.target, self.store, job)
-        self.client.forward_messages.assert_awaited_once_with(
-            self.target, [2], from_peer=self.source, drop_author=True,
-            drop_media_captions=False, silent=True)
-        self.assertEqual(self.row()["status"], "sent")
+                self.client.iter_messages = iterate
+                self.client.forward_messages.reset_mock()
+                await ingest.scan_source(self.client, self.source, self.store, historical=True)
+                job = self.store.pending_album()
+                self.assertEqual(job["group_id"], -2)
+                self.assertEqual(json.loads(job["message_ids"]), [2])
+                self.assertEqual(self.store.connection.execute(
+                    "SELECT COUNT(*) FROM album_jobs").fetchone()[0], 1)
+                self.client.get_messages.return_value = [long]
+                self.client.forward_messages.return_value = [SimpleNamespace(id=102)]
+                await ingest.publish_album(self.client, self.source, self.target, self.store, job)
+                self.client.forward_messages.assert_awaited_once_with(
+                    self.target, [2], from_peer=self.source, drop_author=True,
+                    drop_media_captions=False, silent=True)
+                self.assertEqual(self.row()["status"], "sent")
 
     async def test_single_video_shortened_to_twenty_minutes_is_not_published(self):
         self.store.config = ingest.VIDEOS_HD_SOURCE
