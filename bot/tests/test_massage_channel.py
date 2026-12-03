@@ -19,6 +19,48 @@ def telegram_error(code, description):
 
 
 class MassageChannelTests(unittest.TestCase):
+    @patch.object(massage_channel, "schedule_directory_refresh")
+    @patch.object(massage_channel, "_staff_markup", return_value=None)
+    @patch.object(massage_channel, "staff_caption", return_value="unchanged caption")
+    @patch.object(massage_channel, "register_post", return_value=4908)
+    @patch.object(massage_channel, "_wait_for_edit_slot")
+    def test_unchanged_archive_caption_does_not_interrupt_photo_processing(
+        self, wait, register, caption, markup, schedule
+    ):
+        bot = MagicMock()
+        bot.edit_message_caption.side_effect = telegram_error(
+            400, "Bad Request: message is not modified"
+        )
+        massage_channel.sync_staff_post(bot, 6, "029", 5156)
+        bot.edit_message_caption.assert_called_once_with(
+            "unchanged caption", int(massage_channel.CHANNEL_ID), 4908, reply_markup=None
+        )
+        register.assert_called_once_with(6, "029", 5156, preserve_existing=True)
+        schedule.assert_called_once_with(bot)
+
+    @patch.object(massage_channel, "_wait_for_edit_slot")
+    def test_archive_caption_permission_error_is_not_treated_as_unchanged(self, wait):
+        bot = MagicMock()
+        bot.edit_message_caption.side_effect = telegram_error(
+            403, "Forbidden: bot is not a member of the channel"
+        )
+        with self.assertRaises(ApiTelegramException):
+            massage_channel._edit_caption(bot, 4908, "caption", None)
+        bot.edit_message_caption.assert_called_once()
+
+    @patch.object(massage_channel.time, "sleep")
+    @patch.object(massage_channel, "_wait_for_edit_slot")
+    def test_archive_caption_throttle_still_waits_before_retry(self, wait, sleep):
+        bot = MagicMock()
+        bot.edit_message_caption.side_effect = [
+            telegram_error(429, "Too Many Requests: retry after 12"),
+            True,
+        ]
+        with self.assertLogs(massage_channel.logger, level="WARNING"):
+            self.assertTrue(massage_channel._edit_caption(bot, 4908, "caption", None))
+        sleep.assert_called_once_with(13)
+        self.assertEqual(bot.edit_message_caption.call_count, 2)
+
     @patch.object(massage_channel, "current_shift_window", return_value=(
         datetime(2026, 11, 30, 6),
         datetime(2026, 11, 30, 18),

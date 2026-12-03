@@ -158,7 +158,7 @@ class NavigationTests(unittest.TestCase):
             ["https://t.me/haotianyingyuan"],
             ["https://t.me/rhgqTg", "https://t.me/omgqTg", "https://t.me/hgsjtg"],
             ["https://t.me/gcceTg", "https://t.me/haotianyl299988866", "https://t.me/gcsjht"],
-            ["https://t.me/jpmtTG", "https://t.me/gcthTg", "https://t.me/dydmdsj"],
+            ["https://t.me/jpmtTG", "https://t.me/gcthTg", "https://t.me/dydsjdm"],
             ["https://t.me/haotiancm99988866"],
             ["http://t.me/haotianyl99988866"],
             ["http://t.me/haotian99988866y"],

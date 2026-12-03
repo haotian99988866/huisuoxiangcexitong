@@ -23,7 +23,7 @@ CHANNELS = {
     -1004348598329: "gcsjht",
     -1004474230570: "jpmtTG",
     -1004275947981: "gcthTg",
-    -1004339335601: "dydmdsj",
+    -1004358728930: "dydsjdm",
 }
 ROWS = (
     tuple((f"西港{text}" if text in ("外送", "会所") else text, url)

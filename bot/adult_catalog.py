@@ -13,7 +13,7 @@ SOURCES = {
     4348598329: ("国产三级片", "gcsjht"),
     4474230570: ("模特私拍", "jpmtTG"),
     4275947981: ("会所探花", "gcthTg"),
-    4339335601: ("网红主播大秀", "dydmdsj"),
+    4358728930: ("网红主播大秀", "dydsjdm"),
 }
 CATALOG_SOURCES = {source: value for source, value in SOURCES.items() if source != 4474230570}
 

@@ -4,14 +4,18 @@ import asyncio
 from dataclasses import dataclass
 import json
 import logging
+import math
+import re
 import sqlite3
 import time
 from types import SimpleNamespace
+import unicodedata
 
 from telethon import errors, types
 
 from adult_ingest import AdultStore, create_reader
 from channel_sync import complete_album, single_instance, state_directory
+from channel_sync_clean import CONTACT_ENTITIES, LINK, MENTION
 
 logger = logging.getLogger(__name__)
 SOURCE_ID = 3800609123
@@ -22,6 +26,9 @@ SCAN_LIMIT = 50
 MIN_DURATION = 20 * 60
 TURN_INTERVAL = 10
 FLOOD_EXTRA = 1
+# ASCII boundaries recognize contacts immediately after Chinese caption text.
+CAPTION_LINK = re.compile(rf"(?:{LINK.pattern})(?![\w-])", re.IGNORECASE | re.ASCII)
+CAPTION_MENTION = re.compile(MENTION.pattern, re.IGNORECASE | re.ASCII)
 
 
 @dataclass(frozen=True)
@@ -34,6 +41,8 @@ class AlbumSource:
     deduplicate: bool = True
     min_duration: int | None = MIN_DURATION
     include_single: bool = False
+    live_only: bool = False
+    reject_caption_contacts: bool = False
 
 
 ORIGINAL_SOURCE = AlbumSource(SOURCE_ID, SOURCE_USERNAME, TARGET_ID, TARGET_USERNAME,
@@ -48,7 +57,25 @@ ORZMD_SOURCE = AlbumSource(2196058387, "orzmd", 4314063033, "gcceTg",
 MMB520A_SOURCE = AlbumSource(1741998364, "mmb520a", 4474230570, "jpmtTG",
                             "long-album-ingest-1741998364.sqlite3",
                             deduplicate=False, min_duration=None, include_single=True)
-SOURCES = (ORIGINAL_SOURCE, AV688_SOURCE, VIDEOS_HD_SOURCE, ORZMD_SOURCE, MMB520A_SOURCE)
+KOREAN_LIVE_SOURCE = AlbumSource(
+    3737184371, "hgllju007nni2yy60u", 3838356684, "hgsjtg",
+    "long-album-ingest-3737184371.sqlite3",
+    deduplicate=False, include_single=True, live_only=True,
+)
+HUSRFH_SOURCE = AlbumSource(
+    4398851169, "husrfh858ksahfhplsg", 4358728930, "dydsjdm",
+    "long-album-ingest-4398851169.sqlite3",
+    deduplicate=False, min_duration=None, include_single=True, live_only=True,
+    reject_caption_contacts=True,
+)
+XIUWU_SOURCE = AlbumSource(
+    3844298356, "xiuwu18t8o1ltyech", 4358728930, "dydsjdm",
+    "long-album-ingest-3844298356.sqlite3",
+    deduplicate=False, min_duration=None, include_single=True, live_only=True,
+    reject_caption_contacts=True,
+)
+SOURCES = (ORIGINAL_SOURCE, AV688_SOURCE, VIDEOS_HD_SOURCE, ORZMD_SOURCE, MMB520A_SOURCE,
+           KOREAN_LIVE_SOURCE, HUSRFH_SOURCE, XIUWU_SOURCE)
 
 
 class SourceValidationError(ValueError):
@@ -152,9 +179,14 @@ class AlbumStore(AdultStore):
 
     def initialize(self, boundary):
         with self.connection:
-            self.connection.execute(
-                "INSERT OR IGNORE INTO album_progress(id,boundary,live) VALUES(1,?,?)",
-                (boundary, boundary))
+            inserted = self.connection.execute(
+                "INSERT OR IGNORE INTO album_progress(id,boundary,history,live,complete) VALUES(1,?,?,?,?)",
+                (boundary, boundary if self.config.live_only else 0,
+                 boundary, int(self.config.live_only))).rowcount
+            if inserted and self.config.live_only:
+                self.connection.execute(
+                    "INSERT INTO service_settings VALUES('activation_at',?)",
+                    (math.ceil(time.time()),))
 
     def progress_row(self):
         return self.connection.execute("SELECT * FROM album_progress WHERE id=1").fetchone()
@@ -201,6 +233,18 @@ def is_candidate(messages, config):
                for _, attribute in video_documents(messages))
 
 
+def has_caption_contacts(messages):
+    for message in messages:
+        if any(type(entity).__name__ in CONTACT_ENTITIES
+               for entity in getattr(message, "entities", None) or ()):
+            return True
+        text = unicodedata.normalize("NFKC", message.message or "")
+        text = "".join(char for char in text if unicodedata.category(char) != "Cf")
+        if CAPTION_LINK.search(text) or CAPTION_MENTION.search(text):
+            return True
+    return False
+
+
 async def scan_target(client, target, store):
     if not store.config.deduplicate:
         return True
@@ -226,8 +270,11 @@ async def scan_target(client, target, store):
 
 async def scan_source(client, source, store, *, historical):
     state = store.progress_row()
-    if historical and state["complete"]:
+    if historical and (store.config.live_only or state["complete"]):
         return
+    activation = store.activation() if store.config.live_only else None
+    if store.config.live_only and activation is None:
+        raise ValueError("Live-only source activation is missing")
     column = "history" if historical else "live"
     options = {"min_id": state[column], "reverse": True, "limit": SCAN_LIMIT}
     if historical:
@@ -265,12 +312,22 @@ async def scan_source(client, source, store, *, historical):
                 if time.time() - max(message.date.timestamp() for message in complete) < 30:
                     return
                 ids = [message.id for message in complete]
-                if is_candidate(complete, store.config):
+                eligible_time = not store.config.live_only or all(
+                    message.id > state["boundary"] and message.date.timestamp() >= activation
+                    for message in complete)
+                if eligible_time and is_candidate(complete, store.config):
+                    blocked = store.config.reject_caption_contacts and has_caption_contacts(complete)
                     with store.connection:
-                        store.connection.execute(
-                            "INSERT OR IGNORE INTO album_jobs(group_id,message_ids,historical) VALUES(?,?,?)",
-                            (group[0].grouped_id or -group[0].id, json.dumps(ids), int(historical)))
-        # A group spanning the initialization boundary is queued once, while each cursor
+                        inserted = store.connection.execute(
+                            "INSERT OR IGNORE INTO album_jobs"
+                            "(group_id,message_ids,historical,status,error) VALUES(?,?,?,?,?)",
+                            (group[0].grouped_id or -group[0].id, json.dumps(ids), int(historical),
+                             "skipped" if blocked else "queued",
+                             "Caption contains a URL or Telegram contact" if blocked else None)).rowcount
+                    if inserted and blocked:
+                        logger.info("Skipped caption contact: source=%s source_ids=%s",
+                                    store.config.source_username, ids)
+        # History-enabled sources queue boundary-spanning groups once; each cursor
         # advances only over messages belonging to its own scan.
         with store.connection:
             store.connection.execute(
@@ -300,6 +357,18 @@ async def publish_album(client, source, target, store, job):
         complete = await store.request(lambda: complete_album(client, source, members))
     if [message.id for message in complete] != ids:
         raise ValueError("Source album changed; inspect before publication")
+    if store.config.live_only:
+        state = store.progress_row()
+        activation = store.activation()
+        if (job["historical"] or activation is None
+                or any(message.id <= state["boundary"] or message.date.timestamp() < activation
+                       for message in complete)):
+            raise ValueError("Source media precedes live-only collection activation")
+    if store.config.reject_caption_contacts and has_caption_contacts(complete):
+        store.update_album(job, "skipped", "Caption contains a URL or Telegram contact")
+        logger.info("Skipped caption contact before publication: source=%s source_ids=%s",
+                    store.config.source_username, ids)
+        return
     videos = video_documents(complete)
     durations = [attribute.duration for _, attribute in videos]
     if store.config.min_duration is not None and not any(

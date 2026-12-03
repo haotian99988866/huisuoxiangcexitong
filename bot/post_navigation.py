@@ -94,7 +94,7 @@ WELFARE_BUTTON_ROWS = (
      ("国产三级片", "https://t.me/gcsjht")),
     (("模特私拍", "https://t.me/jpmtTG"),
      ("会所探花", "https://t.me/gcthTg"),
-     ("网红主播大秀", "https://t.me/dydmdsj")),
+     ("网红主播大秀", "https://t.me/dydsjdm")),
     (("综合大事件和西港外送", "https://t.me/haotiancm99988866"),),
     (("西港娱乐导航", "http://t.me/haotianyl99988866"),),
     (("联系昊天", "http://t.me/haotian99988866y"),),

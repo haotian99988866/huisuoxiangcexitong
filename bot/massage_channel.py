@@ -385,6 +385,9 @@ def _edit_caption(bot, msg_id, caption, markup):
                 reply_markup=markup,
             )
         except telebot.apihelper.ApiTelegramException as exc:
+            if exc.error_code == 400 and "message is not modified" in str(exc.description).lower():
+                logger.debug("Massage archive caption already current msg=%s", msg_id)
+                return
             wait = _retry_after(exc)
             if wait is None:
                 raise
