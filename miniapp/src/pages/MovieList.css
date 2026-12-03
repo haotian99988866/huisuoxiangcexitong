@@ -1,10 +1,7 @@
 .movies-page { max-width: 960px; margin: auto; padding: 0 16px 24px; color: var(--ink-text); }
 .movie-navigation { position: sticky; top: 0; z-index: 100; margin: 0 -16px; padding: 8px 16px 4px; background: var(--ink-header); border-bottom: 1px solid var(--ink-line); backdrop-filter: blur(16px); }
 .movie-navigation:empty { display: none; }
-.movie-search { display: flex; align-items: center; gap: 8px; background: var(--ink-reading); border: 1px solid var(--ink-line); border-radius: 14px; padding: 0 5px 0 12px; margin: 0; }
-.movie-search input { flex: 1; min-width: 0; height: 46px; font: inherit; font-size: 16px; border: 0; background: transparent; color: var(--ink-text); }
-.movie-search button, .movie-state button { min-height: 44px; border: 0; border-radius: 10px; padding: 8px 12px; background: var(--ink-accent); color: #fffef5; font: inherit; cursor: pointer; }
-.movie-search input::-webkit-search-cancel-button { display: none; }
+.movie-state button { min-height: 44px; border: 0; border-radius: 10px; padding: 8px 12px; background: var(--ink-accent); color: #fffef5; font: inherit; cursor: pointer; }
 .movie-categories { display: flex; gap: 8px; overflow-x: auto; padding: 8px 0 2px; scrollbar-width: none; }
 .movie-categories button { flex-shrink: 0; min-height: 44px; border: 0; border-radius: 12px; padding: 8px 14px; background: transparent; color: var(--ink-muted); font: inherit; font-size: 13px; cursor: pointer; }
 .movie-categories button[aria-pressed="true"] { background: var(--ink-wash); color: var(--ink-accent); font-weight: 700; }
@@ -43,6 +40,6 @@
 .movie-episodes strong { display: block; font-size: 14px; overflow-wrap: anywhere; }
 .movie-episodes small { display: block; font-size: 11px; color: var(--ink-muted); margin-top: 5px; }
 .movie-episode-number { color: var(--ink-accent); font-size: 14px; white-space: nowrap; }
-.movies-page button:focus-visible, .movie-search input:focus-visible { outline: 2px solid var(--ink-accent); outline-offset: 3px; }
+.movies-page button:focus-visible { outline: 2px solid var(--ink-accent); outline-offset: 3px; }
 @media (min-width: 600px) { .movie-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (min-width: 900px) { .movie-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }

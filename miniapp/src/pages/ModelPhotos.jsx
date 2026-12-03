@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import AccountHeader from '../components/AccountHeader'
+import ModuleIcon from '../components/ModuleIcon'
 import { LoadMore } from '../components/ContinuousList'
 import { PhotoViewer } from './Announcements'
 import { durationText } from './MovieList'
@@ -10,6 +11,7 @@ import { rememberModuleScroll, useModuleScroll, useModuleState } from '../utils/
 import usePagedCatalog from '../utils/usePagedCatalog'
 import { modelMediaPath, modelPhotoId, requestModelPhoto } from '../utils/modelPhotos'
 import './ModelPhotos.css'
+import '../components/CatalogSearch.css'
 
 const itemKey = item => item.id
 const photoSrc = (item, retry = 0) => mediaUrl(modelMediaPath(API_BASE_URL, item.url, retry))
@@ -72,9 +74,10 @@ function ModelPhotoList() {
   useModuleScroll('modelPhotos', catalog.ready)
   return <main className="model-photos-page">
     <PortfolioHeader>
-      <form className="model-search" role="search" onSubmit={event => {
+      <form className="model-search catalog-search" role="search" onSubmit={event => {
         event.preventDefault(); setQuery(queryInput.trim()); searchRef.current?.blur()
       }}>
+        <ModuleIcon name="search" />
         <input ref={searchRef} type="search" aria-label="搜索模特、作品标题或说明" placeholder="搜索模特、作品"
           value={queryInput} maxLength={50} enterKeyHint="search" onChange={event => setQueryInput(event.target.value)} />
         {queryInput && <button className="model-search-clear" type="button" aria-label="清空写真搜索"

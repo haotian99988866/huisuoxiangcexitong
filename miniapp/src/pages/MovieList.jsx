@@ -8,6 +8,7 @@ import { movieSummary } from '../utils/catalogSummary'
 import { useAnalyticsScreen } from '../utils/analytics'
 import { API_BASE_URL, bindBackButton, hasTelegramBackButton, openTelegramLink, subscribeFullscreen } from '../utils/twa'
 import './MovieList.css'
+import '../components/CatalogSearch.css'
 import usePagedCatalog from '../utils/usePagedCatalog'
 import { LoadMore } from '../components/ContinuousList'
 
@@ -89,13 +90,13 @@ export default function MovieList() {
     <header className="movie-navigation">
       {fullscreen && <FullscreenAnnouncementBar />}
       <ModuleTabs active="movies" />
-      {!openSeries && <form className="movie-search" role="search" onSubmit={event => {
+      {!openSeries && <form className="movie-search catalog-search" role="search" onSubmit={event => {
         event.preventDefault(); setQuery(queryInput.trim()); searchRef.current?.blur()
       }}>
         <ModuleIcon name="search" />
         <input ref={searchRef} type="search" aria-label="搜索片名或剧集" placeholder="搜索片名或剧集"
           value={queryInput} maxLength={50} enterKeyHint="search" onChange={event => setQueryInput(event.target.value)} />
-        {queryInput && <button type="button" aria-label="清空片名搜索" onClick={() => { setQueryInput(''); setQuery('') }}>✕</button>}
+        {queryInput && <button type="button" aria-label="清空片名搜索" onClick={() => { setQueryInput(''); setQuery('') }}>×</button>}
         <button type="submit">搜索</button>
       </form>}
       {!openSeries && <nav className="movie-categories" aria-label="影视分类">

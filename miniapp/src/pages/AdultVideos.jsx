@@ -9,6 +9,7 @@ import { rememberModuleScroll, useModuleScroll, useModuleState } from '../utils/
 import usePagedCatalog from '../utils/usePagedCatalog'
 import { isLegacyModelCategory, isLegacyModelItem } from '../utils/modelPhotos'
 import './MovieList.css'
+import '../components/CatalogSearch.css'
 
 const itemKey = item => item.id
 
@@ -63,7 +64,7 @@ function AdultVideoCatalog() {
     return () => clearTimeout(timer)
   }, [input, setFilter])
   return <main className="movies-page">
-    <AccountHeader><form className="movie-search" role="search" onSubmit={event => {
+    <AccountHeader><form className="movie-search catalog-search" role="search" onSubmit={event => {
       event.preventDefault()
       setFilter({ query: input.trim() })
       search.current?.blur()
@@ -71,7 +72,7 @@ function AdultVideoCatalog() {
       <ModuleIcon name="search" />
       <input ref={search} type="search" aria-label="搜索影片" placeholder="搜索影片"
         value={input} maxLength={50} enterKeyHint="search" onChange={event => setInput(event.target.value)} />
-      {input && <button type="button" aria-label="清空搜索" onClick={() => setInput('')}>✕</button>}
+      {input && <button type="button" aria-label="清空搜索" onClick={() => setInput('')}>×</button>}
       <button type="submit">搜索</button>
     </form></AccountHeader>
     <nav className="movie-categories" aria-label="成人观影分类">

@@ -96,9 +96,47 @@ MMK_SOURCE = AlbumSource(
     deduplicate=False, min_duration=None, include_single=True,
     reject_caption_contacts=True,
 )
+JGFHD_SOURCE = AlbumSource(
+    4456831801, "jgfhd27452bxlz16wpx", 2658880747, "haotianyl299988866",
+    "long-album-ingest-4456831801.sqlite3",
+    deduplicate=False, min_duration=None, include_single=True,
+    reject_caption_contacts=True,
+)
+GFHFYY_SOURCE = AlbumSource(
+    4295271531, "gfhfyy9r51somhed", 2658880747, "haotianyl299988866",
+    "long-album-ingest-4295271531.sqlite3",
+    deduplicate=False, min_duration=None, include_single=True,
+    reject_caption_contacts=True,
+)
+MVSFHB_SOURCE = AlbumSource(
+    4450756969, "mvsfhb4583t2cry3f875", 2658880747, "haotianyl299988866",
+    "long-album-ingest-4450756969.sqlite3",
+    deduplicate=False, min_duration=None, include_single=True,
+    reject_caption_contacts=True,
+)
+YCC_SOURCE = AlbumSource(
+    1809409949, "ycc778", 4474230570, "jpmtTG",
+    "long-album-ingest-1809409949.sqlite3",
+    deduplicate=False, min_duration=None, include_single=True,
+    reject_caption_contacts=True,
+)
+ZHLOQ_SOURCE = AlbumSource(
+    2318085688, "ZHLOQ", 4358728930, "dydsjdm",
+    "long-album-ingest-2318085688.sqlite3",
+    deduplicate=False, min_duration=None, include_single=True,
+    reject_caption_contacts=True,
+)
+LSPFULIKU_SOURCE = AlbumSource(
+    2153211695, "lspfuliku", 2658880747, "haotianyl299988866",
+    "long-album-ingest-2153211695.sqlite3",
+    deduplicate=False, min_duration=None, include_single=True,
+    reject_caption_contacts=True,
+)
 SOURCES = (ORIGINAL_SOURCE, AV688_SOURCE, VIDEOS_HD_SOURCE, ORZMD_SOURCE, MMB520A_SOURCE,
            KOREAN_LIVE_SOURCE, HUSRFH_SOURCE, XIUWU_SOURCE, YHF_SOURCE,
-           OOPLKMM_SOURCE, TBHEJIE_SOURCE, MMK_SOURCE)
+           OOPLKMM_SOURCE, TBHEJIE_SOURCE, MMK_SOURCE,
+           JGFHD_SOURCE, GFHFYY_SOURCE, MVSFHB_SOURCE, YCC_SOURCE, ZHLOQ_SOURCE,
+           LSPFULIKU_SOURCE)
 
 
 class SourceValidationError(ValueError):

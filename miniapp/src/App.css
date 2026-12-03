@@ -33,8 +33,8 @@
 .ink-app :is(.announcement-card-label,.announcement-card-time) { color: var(--ink-muted); }
 .ink-app .announcement-card-title { color: var(--ink-text); }
 .movie-navigation, .music-navigation, .news-sticky { background: var(--ink-header); }
-.movie-search, .music-search { background: white; border-color: var(--ink-line); border-radius: 14px; }
-.movie-search input, .music-search input { color: var(--ink-text); }
+.music-search { background: white; border-color: var(--ink-line); border-radius: 14px; }
+.music-search input { color: var(--ink-text); }
 .music-search:focus-within { border-color: #b59460; box-shadow: 0 0 0 3px #b5946012; background: white; }
 .movies-page .movie-poster { border: 0; border-radius: 16px; box-shadow: 0 5px 15px #252c3810; }
 .movie-card-badge, .movie-card-play { background: #202734b8; backdrop-filter: blur(8px); }
@@ -42,7 +42,7 @@
 .movie-episodes button { box-shadow: var(--shadow); }
 .movie-grid { gap: 20px 14px; }
 .music-page { --music-green: var(--ink-accent); --music-muted: var(--ink-muted); color: var(--ink-text); }
-.music-page .music-search-submit, .movie-search button, .movie-state button, .music-page .music-play-all {
+.music-page .music-search-submit, .movie-state button, .music-page .music-play-all {
   background: #292f3b; color: #fff; border-radius: 11px;
 }
 .music-page .music-list { box-shadow: var(--shadow); border-radius: 18px; }

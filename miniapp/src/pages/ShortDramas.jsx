@@ -9,6 +9,7 @@ import usePagedCatalog from '../utils/usePagedCatalog'
 import { LoadMore } from '../components/ContinuousList'
 import './MovieList.css'
 import './ShortDramas.css'
+import '../components/CatalogSearch.css'
 
 const itemKey = item => item.id
 
@@ -32,13 +33,13 @@ export default function ShortDramas() {
   }, [input, setFilter])
   return <main className="movies-page short-dramas-page">
     <AccountHeader>
-      <form className="movie-search" role="search" onSubmit={event => {
+      <form className="movie-search catalog-search" role="search" onSubmit={event => {
       event.preventDefault(); applySearch(input.trim()); search.current?.blur()
     }}>
       <ModuleIcon name="search" />
       <input ref={search} type="search" aria-label="搜索短剧" placeholder="搜索短剧名称"
         value={input} maxLength={50} enterKeyHint="search" onChange={event => setInput(event.target.value)} />
-      {input && <button type="button" aria-label="清空短剧搜索" onClick={() => { setInput(''); applySearch('') }}>✕</button>}
+      {input && <button type="button" aria-label="清空短剧搜索" onClick={() => { setInput(''); applySearch('') }}>×</button>}
       <button type="submit">搜索</button>
       </form>
     </AccountHeader>

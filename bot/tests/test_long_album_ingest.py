@@ -90,7 +90,9 @@ class AlbumTests(unittest.IsolatedAsyncioTestCase):
     async def test_today_sources_collect_history_and_preserve_jobs_on_restart(self):
         for config in (ingest.KOREAN_LIVE_SOURCE, ingest.HUSRFH_SOURCE, ingest.XIUWU_SOURCE,
                        ingest.YHF_SOURCE, ingest.OOPLKMM_SOURCE, ingest.TBHEJIE_SOURCE,
-                       ingest.MMK_SOURCE):
+                       ingest.MMK_SOURCE, ingest.JGFHD_SOURCE, ingest.GFHFYY_SOURCE,
+                       ingest.MVSFHB_SOURCE, ingest.YCC_SOURCE, ingest.ZHLOQ_SOURCE,
+                       ingest.LSPFULIKU_SOURCE):
             with self.subTest(source=config.source_username):
                 path = self.path.with_name(f"{config.source_id}.sqlite3")
                 store = ingest.AlbumStore(path, config=config)
@@ -321,7 +323,9 @@ class AlbumTests(unittest.IsolatedAsyncioTestCase):
         self.client.forward_messages.assert_not_awaited()
 
     async def test_photo_source_forwards_photo_albums_and_short_videos(self):
-        for config in (ingest.MMB520A_SOURCE, ingest.MMK_SOURCE):
+        for config in (ingest.MMB520A_SOURCE, ingest.MMK_SOURCE, ingest.JGFHD_SOURCE,
+                       ingest.GFHFYY_SOURCE, ingest.MVSFHB_SOURCE, ingest.YCC_SOURCE,
+                       ingest.ZHLOQ_SOURCE, ingest.LSPFULIKU_SOURCE):
             self.store.config = config
             self.source.id = config.source_id
             for photos_only in (False, True):
@@ -352,7 +356,9 @@ class AlbumTests(unittest.IsolatedAsyncioTestCase):
                 yield item
 
         self.client.iter_messages = iterate
-        for config in (ingest.MMB520A_SOURCE, ingest.MMK_SOURCE):
+        for config in (ingest.MMB520A_SOURCE, ingest.MMK_SOURCE, ingest.JGFHD_SOURCE,
+                       ingest.GFHFYY_SOURCE, ingest.MVSFHB_SOURCE, ingest.YCC_SOURCE,
+                       ingest.ZHLOQ_SOURCE, ingest.LSPFULIKU_SOURCE):
             with self.subTest(source=config.source_username):
                 self.store.config = config
                 self.source.id = config.source_id
