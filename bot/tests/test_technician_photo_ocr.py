@@ -1,7 +1,11 @@
 import unittest
+import io
 from datetime import date, datetime
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import numpy as np
+from PIL import Image, ImageDraw
 from technician_photo_ocr import (
     classify_ocr_detections,
     extract_labeled_technician_code,
@@ -11,6 +15,7 @@ from technician_photo_ocr import (
     recognize_technician_code,
     save_technician_photo,
     _massage_archive_match,
+    _massage_badge_crop,
 )
 
 
@@ -234,29 +239,104 @@ class ClassifyOcrDetectionsTests(unittest.TestCase):
         self.assertIsNone(result["technician_code"])
 
     @patch("technician_photo_ocr.get_conn")
-    def test_massage_archive_match_requires_unique_code_and_matching_image(self, get_conn):
+    def test_massage_archive_match_accepts_unique_code_or_new_person(self, get_conn):
         cursor = get_conn.return_value.cursor.return_value.__enter__.return_value
-        cursor.fetchall.return_value = [
-            {"id": 1, "code": "029", "image_hash": "0000000000000000"},
-            {"id": 2, "code": "066", "image_hash": "ffffffffffffffff"},
-        ]
-        result = {"status": "pending_review", "candidate_codes": ["29"], "ocr_confidence": 0.99}
+        def member(staff_id, code, image_hash):
+            return {"id": staff_id, "code": code, "image_hash": image_hash,
+                    "active_from": datetime(2020, 1, 1), "ended_at": None,
+                    "deleted_at": None, "blocked": False, "current_staff_id": staff_id}
+        cursor.fetchall.return_value = [member(1, "029", "0000000000000000"),
+                                       member(2, "066", "ffffffffffffffff")]
+        result = {"status": "pending_review", "candidate_codes": ["29"],
+                  "ocr_confidence": 0.99, "ocr_text": "29\n中国"}
         now = datetime(2026, 12, 1, 12)
         self.assertEqual(_massage_archive_match(result, "0000000000000001", now), "029")
+        self.assertEqual(_massage_archive_match(result, "aaaaaaaaaaaaaaaa", now), "029")
         self.assertIsNone(_massage_archive_match(result, "ffffffffffffffff", now))
-        cursor.fetchall.return_value.append(
-            {"id": 3, "code": "29", "image_hash": "0000000000000000"})
+        cursor.fetchall.return_value.append(member(3, "29", "0000000000000000"))
         self.assertIsNone(_massage_archive_match(result, "0000000000000001", now))
+        cursor.fetchall.return_value = []
+        self.assertEqual(_massage_archive_match(result, None, now), "29")
+        blocked = member(4, "029", None)
+        blocked["blocked"] = True
+        cursor.fetchall.return_value = [blocked]
+        self.assertIsNone(_massage_archive_match(result, None, now))
 
     @patch("technician_photo_ocr.get_conn")
     def test_massage_archive_match_rejects_multiple_numbers_or_low_confidence(self, get_conn):
         now = datetime(2026, 12, 1, 12)
         for result in (
-            {"status": "pending_review", "candidate_codes": ["29", "66"], "ocr_confidence": 0.99},
-            {"status": "pending_review", "candidate_codes": ["29"], "ocr_confidence": 0.69},
+            {"status": "pending_review", "candidate_codes": ["29", "66"], "ocr_confidence": 0.99, "ocr_text": "29\n66"},
+            {"status": "pending_review", "candidate_codes": ["29"], "ocr_confidence": 0.69, "ocr_text": "29"},
+            {"status": "pending_review", "candidate_codes": ["29"], "ocr_confidence": 0.99, "ocr_text": "年龄\n29"},
+            {"status": "pending_review", "candidate_codes": ["29"], "ocr_confidence": 0.99, "ocr_text": "29岁"},
         ):
             self.assertIsNone(_massage_archive_match(result, "0000000000000000", now))
         get_conn.assert_not_called()
+
+    def test_massage_photo_creates_new_code_without_a_draft(self):
+        attendance_conn = MagicMock()
+        attendance_conn.cursor.return_value.fetchone.return_value = None
+        archive_conn = MagicMock()
+        archive_conn.cursor.return_value.__enter__.return_value.fetchall.return_value = []
+        save_conn = MagicMock()
+        with patch("technician_photo_ocr.get_conn", side_effect=[
+                attendance_conn, archive_conn, save_conn,
+        ]), patch("technician_photo_ocr.compute_hash", return_value=None):
+            result = save_technician_photo(
+                1, "channel", 123, "file", b"image", date(2026, 12, 1),
+                published_at=datetime(2026, 12, 1, 12),
+                detections=[(None, "118", 0.95), (None, "中国", 0.98)],
+            )
+        self.assertEqual((result["status"], result["technician_code"]), ("matched", "118"))
+
+    def test_massage_orientation_disagreement_is_not_auto_matched(self):
+        image = io.BytesIO()
+        Image.new("RGB", (10, 10), "white").save(image, format="PNG")
+        engine = MagicMock(side_effect=[
+            SimpleNamespace(txts=("90",), scores=(0.99,)),
+            SimpleNamespace(txts=("06",), scores=(0.99,)),
+        ])
+        with patch("technician_photo_ocr._get_engine", return_value=engine):
+            result = recognize_technician_code(image.getvalue(), ["090"], venue_id=1)
+        self.assertEqual(result["status"], "pending_review")
+        self.assertEqual(result["candidate_codes"], ["06", "90"])
+        self.assertEqual(result["ocr_error"], "OrientationConflict")
+        self.assertIsNone(result["technician_code"])
+
+    def test_upright_badge_resolves_rotated_digit_error(self):
+        image = Image.new("RGB", (500, 500), "white")
+        draw = ImageDraw.Draw(image)
+        draw.ellipse((70, 80, 240, 250), fill=(240, 20, 20))
+        draw.ellipse((240, 80, 410, 250), fill=(240, 20, 20))
+        draw.polygon([(70, 165), (410, 165), (240, 360)], fill=(240, 20, 20))
+        array = np.asarray(image)
+        self.assertIsNotNone(_massage_badge_crop(array))
+        self.assertIsNone(_massage_badge_crop(np.ascontiguousarray(array[::-1, ::-1])))
+        content = io.BytesIO()
+        image.save(content, format="PNG")
+        engine = MagicMock(side_effect=[
+            SimpleNamespace(txts=("60",), scores=(0.99,)),
+            SimpleNamespace(txts=("09", "中国"), scores=(0.99, 0.99)),
+        ])
+        with patch("technician_photo_ocr._get_engine", return_value=engine):
+            result = recognize_technician_code(content.getvalue(), [], venue_id=1)
+        self.assertEqual(result["candidate_codes"], ["09"])
+        self.assertIsNone(result["ocr_error"])
+
+    def test_badge_and_explicit_label_conflict_requires_review(self):
+        content = io.BytesIO()
+        Image.new("RGB", (10, 10), "white").save(content, format="PNG")
+        engine = MagicMock(side_effect=[
+            SimpleNamespace(txts=("工号：060",), scores=(0.99,)),
+            SimpleNamespace(txts=("09",), scores=(0.99,)),
+        ])
+        with patch("technician_photo_ocr._get_engine", return_value=engine), \
+                patch("technician_photo_ocr._massage_badge_crop", return_value=np.zeros((2, 2, 3))):
+            result = recognize_technician_code(content.getvalue(), ["060"], venue_id=1)
+        self.assertEqual(result["status"], "pending_review")
+        self.assertEqual(result["ocr_error"], "BadgeConflict")
+        self.assertIsNone(result["technician_code"])
 
     def test_massage_photo_only_shift_can_match_another_archived_photo(self):
         attendance_conn = MagicMock()
@@ -336,6 +416,28 @@ class ClassifyOcrDetectionsTests(unittest.TestCase):
         self.assertEqual(saved[2], "029")
         self.assertEqual(result["status"], "matched")
         self.assertEqual(result["technician_code"], "029")
+
+    def test_massage_caption_conflict_does_not_override_ocr(self):
+        for recognition in (
+            {"candidate_codes": ["090"], "technician_code": "090", "status": "matched",
+             "ocr_confidence": 0.95, "ocr_error": None, "ocr_text": "090"},
+            {"candidate_codes": ["090", "009"], "technician_code": None,
+             "status": "pending_review", "ocr_confidence": 0.95,
+             "ocr_error": "OrientationConflict", "ocr_text": "090"},
+        ):
+            with self.subTest(recognition=recognition):
+                attendance_conn = MagicMock()
+                attendance_conn.cursor.return_value.fetchone.return_value = None
+                save_conn = MagicMock()
+                with patch("technician_photo_ocr.get_conn", side_effect=[attendance_conn, save_conn]), \
+                        patch("technician_photo_ocr.compute_hash", return_value="hash"), \
+                        patch("technician_photo_ocr.recognize_technician_code", return_value=recognition):
+                    result = save_technician_photo(
+                        1, "channel", 123, "file", b"image", date(2026, 12, 1),
+                        published_at=datetime(2026, 12, 1, 12), labeled_code="009",
+                    )
+                self.assertEqual(result["status"], "pending_review")
+                self.assertIsNone(result["technician_code"])
 
     def test_dalang_four_digit_label_matches_without_a_roster(self):
         result = classify_ocr_detections(

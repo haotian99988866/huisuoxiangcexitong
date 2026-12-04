@@ -1,6 +1,6 @@
 import os
 import re
-from datetime import date
+from datetime import date, datetime
 
 import pymysql
 from dotenv import load_dotenv
@@ -398,6 +398,8 @@ def save_daily_attendance(venue_id: int, text: str):
                     ],
                 )
         if venue_id == 1:
+            from staff_archive import fill_pending_service_tags
+
             cur.execute(
                 """
                 DELETE st
@@ -441,6 +443,55 @@ def save_daily_attendance(venue_id: int, text: str):
                     VALUES (%s, %s, %s)
                     """,
                     mappings,
+                )
+        if venue_id == 1:
+            explicit = {}
+            for category, technician_codes in data["service_codes"].items():
+                for code in technician_codes:
+                    if code in data["codes"]:
+                        explicit.setdefault(code, []).append("service:" + category)
+            for code, tags in explicit.items():
+                cur.execute(
+                    """
+                    SELECT m.id FROM staff_slots slot
+                    JOIN staff_members m ON m.id=slot.staff_id
+                    WHERE slot.venue_id=%s AND slot.code=%s
+                      AND m.ended_at IS NULL AND m.deleted_at IS NULL AND m.blocked=0
+                    FOR UPDATE
+                    """,
+                    (venue_id, code),
+                )
+                member = cur.fetchone()
+                if not member:
+                    continue
+                fill_pending_service_tags(cur, member["id"], tags, datetime.now())
+            for code in data["codes"]:
+                cur.execute(
+                    """
+                    DELETE st FROM service_item_technicians st
+                    JOIN service_items si ON si.id=st.service_item_id
+                    JOIN staff_slots slot ON slot.venue_id=si.venue_id AND slot.code=st.technician_code
+                    JOIN staff_members m ON m.id=slot.staff_id
+                    WHERE si.venue_id=%s AND st.duty_date=%s AND st.technician_code=%s
+                      AND m.ended_at IS NULL AND m.deleted_at IS NULL AND m.blocked=0
+                      AND JSON_SEARCH(m.price_tags_json,'one','service:%%') IS NOT NULL
+                    """,
+                    (venue_id, data["duty_date"], code),
+                )
+                cur.execute(
+                    """
+                    INSERT IGNORE INTO service_item_technicians
+                        (service_item_id,duty_date,technician_code)
+                    SELECT si.id,%s,m.code
+                    FROM staff_slots slot
+                    JOIN staff_members m ON m.id=slot.staff_id
+                    JOIN service_items si ON si.venue_id=m.venue_id
+                    WHERE slot.venue_id=%s AND slot.code=%s
+                      AND m.ended_at IS NULL AND m.deleted_at IS NULL AND m.blocked=0
+                      AND JSON_CONTAINS(m.price_tags_json,
+                                        JSON_QUOTE(CONCAT('service:',si.category)))
+                    """,
+                    (data["duty_date"], venue_id, code),
                 )
         conn.commit()
         return (

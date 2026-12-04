@@ -19,6 +19,31 @@ def telegram_error(code, description):
 
 
 class MassageChannelTests(unittest.TestCase):
+    @patch.object(massage_channel, "current_shift_window", return_value=(
+        datetime(2026, 12, 1, 6), datetime(2026, 12, 1, 18), "白班",
+    ))
+    @patch.object(massage_channel, "sync_staff_post")
+    @patch("staff_archive.archive_massage_attendance_photo")
+    @patch.object(massage_channel, "get_conn")
+    def test_matched_photos_without_archive_create_one_fixed_post(
+        self, get_conn, archive, sync_post, shift_window
+    ):
+        cur = get_conn.return_value.cursor.return_value.__enter__.return_value
+        when = datetime(2026, 12, 1, 12)
+        cur.fetchall.return_value = [
+            {"technician_code": "118", "file_id": "file1", "channel_id": massage_channel.CHANNEL_ID,
+             "msg_id": 501, "image_hash": None, "created_at": when},
+            {"technician_code": "118", "file_id": "file2", "channel_id": massage_channel.CHANNEL_ID,
+             "msg_id": 502, "image_hash": None, "created_at": when},
+        ]
+        archive.side_effect = [
+            {"staff_id": 6, "created_post": True},
+            {"staff_id": 6, "created_post": False},
+        ]
+        bot = MagicMock()
+        self.assertEqual(massage_channel.sync_missing_staff_posts(bot, when), 1)
+        sync_post.assert_called_once_with(bot, 6, "118", 501)
+
     @patch.object(massage_channel, "schedule_directory_refresh")
     @patch.object(massage_channel, "_staff_markup", return_value=None)
     @patch.object(massage_channel, "staff_caption", return_value="unchanged caption")
@@ -423,6 +448,7 @@ class MassagePhotoProjectsIntegrationTests(unittest.TestCase):
                             " (1,1,'small','small','item 1',10,'60 min',1),"
                             " (2,1,'small','small','item 2',20,'60 min',2),"
                             " (3,1,'medium','medium','item 3',30,'60 min',3)")
+                cur.execute("ALTER TABLE staff_members ADD COLUMN price_tags_at DATETIME NULL")
             conn.commit()
         cls.patcher = patch("massage_channel.get_conn", side_effect=connect)
         cls.patcher.start()
@@ -434,7 +460,7 @@ class MassagePhotoProjectsIntegrationTests(unittest.TestCase):
             cur.execute(f"DROP DATABASE `{cls.database}`")
         cls.root.close()
 
-    def test_concurrent_photo_roster_uses_profile_categories_and_text_takes_precedence(self):
+    def test_concurrent_photo_and_draft_rosters_use_profile_categories(self):
         published = datetime(2026, 12, 1, 12)
         with ThreadPoolExecutor(max_workers=2) as pool:
             list(pool.map(lambda code: massage_channel.record_photo_attendance_code(code, published),
@@ -454,7 +480,7 @@ class MassagePhotoProjectsIntegrationTests(unittest.TestCase):
         with self.connect() as conn:
             with conn.cursor() as cur:
                 cur.execute("SELECT COUNT(*) AS n FROM service_item_technicians WHERE technician_code='077'")
-                self.assertEqual(cur.fetchone()["n"], 0)
+                self.assertEqual(cur.fetchone()["n"], 2)
         with patch("attendance_parser.get_db_connection", side_effect=self.connect):
             ok, _ = attendance_parser.save_daily_attendance(
                 1, "2026年12月1日 早班出勤\n中项\n029")
@@ -462,14 +488,17 @@ class MassagePhotoProjectsIntegrationTests(unittest.TestCase):
         with self.connect() as conn:
             with conn.cursor() as cur:
                 cur.execute("SELECT service_item_id,technician_code FROM service_item_technicians")
-                self.assertEqual(cur.fetchall(), [{"service_item_id": 3, "technician_code": "029"}])
+                self.assertEqual(
+                    {(r["service_item_id"], r["technician_code"]) for r in cur.fetchall()},
+                    {(1, "029"), (2, "029")},
+                )
 
     def test_directory_and_default_profile_use_archive_after_daily_mappings_removed(self):
         with self.connect() as conn:
             with conn.cursor() as cur:
                 cur.execute("DELETE FROM service_item_technicians")
                 cur.execute("INSERT INTO staff_members VALUES"
-                            " (4,1,'088','2020-01-01',NULL,NULL,0,NULL)")
+                            " (4,1,'088','2020-01-01',NULL,NULL,0,NULL,NULL)")
                 cur.execute("INSERT INTO massage_channel_posts VALUES"
                             " (1,'029',100,%s),(2,'066',101,%s),(4,'088',102,%s)",
                             (massage_channel.CHANNEL_ID,) * 3)
@@ -486,6 +515,35 @@ class MassagePhotoProjectsIntegrationTests(unittest.TestCase):
             conn.commit()
         self.assertEqual([r["name"] for r in massage_channel._staff_services(1, date(2026, 12, 1))],
                          ["item 3"])
+
+    def test_draft_uses_archive_for_unclassified_codes_and_fills_pending_category(self):
+        with self.connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "INSERT INTO staff_members VALUES "
+                    "(9,1,'099','2020-01-01',NULL,NULL,0,NULL,NULL)"
+                )
+                cur.execute("INSERT INTO staff_slots VALUES (1,'099',9)")
+            conn.commit()
+        with patch("attendance_parser.get_db_connection", side_effect=self.connect):
+            ok, _ = attendance_parser.save_daily_attendance(
+                1, "2026年12月2日 晚班出勤\n066\n中项\n029\n小项\n099"
+            )
+        self.assertTrue(ok)
+        with self.connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT service_item_id,technician_code FROM service_item_technicians "
+                    "WHERE duty_date='2026-12-02'"
+                )
+                self.assertEqual(
+                    {(r["service_item_id"], r["technician_code"]) for r in cur.fetchall()},
+                    {(1, "099"), (2, "099"), (3, "066"), (1, "029"), (2, "029")},
+                )
+                cur.execute("SELECT price_tags_json FROM staff_members WHERE id=9")
+                self.assertIn("service:small", cur.fetchone()["price_tags_json"])
+                cur.execute("SELECT price_tags_json FROM staff_members WHERE id=1")
+                self.assertIn("service:small", cur.fetchone()["price_tags_json"])
 
 
 if __name__ == "__main__":

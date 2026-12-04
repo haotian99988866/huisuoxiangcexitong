@@ -49,7 +49,7 @@ class MassageShiftCleanupTests(unittest.TestCase):
                     """CREATE TABLE technician_photos (
                         id BIGINT PRIMARY KEY, venue_id INT, channel_id VARCHAR(32),
                         msg_id BIGINT, created_at DATETIME, status VARCHAR(32),
-                        file_id VARCHAR(255))"""
+                        file_id VARCHAR(255), technician_code VARCHAR(32))"""
                 )
                 cur.execute("CREATE TABLE venue_photos (channel_id VARCHAR(32), msg_id BIGINT)")
                 cur.execute(
@@ -93,6 +93,11 @@ class MassageShiftCleanupTests(unittest.TestCase):
                     """CREATE TABLE staff_photo_sources (
                         source_id BIGINT PRIMARY KEY, staff_id BIGINT, photo_id BIGINT)"""
                 )
+                cur.execute(
+                    """CREATE TABLE staff_slots (
+                        venue_id INT, code VARCHAR(32), staff_id BIGINT,
+                        PRIMARY KEY(venue_id,code))"""
+                )
             conn.commit()
         finally:
             conn.close()
@@ -128,6 +133,7 @@ class MassageShiftCleanupTests(unittest.TestCase):
             "staff_photos",
             "staff_members",
             "staff_photo_sources",
+            "staff_slots",
             "massage_channel_posts",
             "massage_channel_state",
         ):
@@ -137,8 +143,8 @@ class MassageShiftCleanupTests(unittest.TestCase):
     def seed_photo(self, photo_id, message_id, when, status="matched"):
         self.sql(
             """INSERT INTO technician_photos
-                (id,venue_id,channel_id,msg_id,created_at,status,file_id)
-                VALUES(%s,1,%s,%s,%s,%s,%s)""",
+                (id,venue_id,channel_id,msg_id,created_at,status,file_id,technician_code)
+                VALUES(%s,1,%s,%s,%s,%s,%s,'029')""",
             (
                 photo_id,
                 massage_channel.CHANNEL_ID,
@@ -149,7 +155,7 @@ class MassageShiftCleanupTests(unittest.TestCase):
             ),
         )
 
-    def test_rollover_keeps_current_attendance_and_queues_previous_photos(self):
+    def test_rollover_keeps_current_attendance_and_queues_all_older_photos(self):
         self.sql(
             """INSERT INTO attendance_daily
                 (id,venue_id,duty_date,duty_shift,technician_codes,created_at) VALUES
@@ -191,8 +197,29 @@ class MassageShiftCleanupTests(unittest.TestCase):
             {row["message_id"]: row["status"] for row in self.sql(
                 "SELECT message_id,status FROM massage_shift_media"
             )},
-            {501: "queued", 502: "queued", 503: "retained", 504: "retained"},
+            {501: "queued", 502: "queued", 503: "queued", 504: "retained"},
         )
+        self.assertFalse(cleanup.start_current_shift(
+            datetime(2026, 11, 30, 6, 5),
+            now=datetime(2026, 11, 30, 6, 10),
+        ))
+
+    def test_refresh_waits_for_all_older_shift_queues(self):
+        self.sql(
+            """INSERT INTO massage_shift_media
+                (message_id,published_at,shift_start,status) VALUES
+                (501,'2026-11-28 20:00:00','2026-11-28 18:00:00','queued'),
+                (502,'2026-11-29 20:00:00','2026-11-29 18:00:00','queued')"""
+        )
+        with patch.object(massage_channel, "schedule_photo_attendance_refresh") as refresh:
+            cleanup._schedule_refresh_if_done(Mock())
+            refresh.assert_not_called()
+            self.sql("UPDATE massage_shift_media SET status='protected' WHERE message_id=501")
+            cleanup._schedule_refresh_if_done(Mock())
+            refresh.assert_not_called()
+            self.sql("UPDATE massage_shift_media SET status='deleted' WHERE message_id=502")
+            cleanup._schedule_refresh_if_done(Mock())
+            refresh.assert_called_once()
 
     @patch.object(cleanup, "sync_staff_archive")
     def test_archive_photo_is_protected_without_repost_or_deletion(self, sync_archive):
@@ -248,6 +275,7 @@ class MassageShiftCleanupTests(unittest.TestCase):
                 VALUES(7,%s,'029',401)""",
             (massage_channel.CHANNEL_ID,),
         )
+        self.sql("INSERT INTO staff_slots VALUES(1,'029',7)")
         self.sql(
             """INSERT INTO massage_shift_media
                 (message_id,published_at,shift_start,status)
@@ -358,7 +386,7 @@ class MassageShiftCleanupTests(unittest.TestCase):
         self.assertEqual(self.sql("SELECT status FROM massage_shift_media"), [{"status": "deleted"}])
 
     @patch.object(cleanup, "sync_staff_archive")
-    def test_unmatched_previous_photo_is_deleted_without_archive_repost(self, sync_archive):
+    def test_unmatched_previous_photo_is_held_until_archived(self, sync_archive):
         old = datetime(2026, 11, 29, 20)
         self.seed_photo(101, 501, old, "pending_review")
         self.sql(
@@ -371,18 +399,25 @@ class MassageShiftCleanupTests(unittest.TestCase):
         bot.delete_message.return_value = True
 
         with patch.object(massage_channel, "schedule_photo_attendance_refresh"):
-            self.assertTrue(cleanup.run_once(bot))
+            self.assertFalse(cleanup.run_once(bot))
 
         bot.send_photo.assert_not_called()
-        bot.delete_message.assert_called_once_with(
-            int(massage_channel.CHANNEL_ID), 501, timeout=20
-        )
-        self.assertEqual(self.sql("SELECT id FROM technician_photos"), [])
+        bot.delete_message.assert_not_called()
+        self.assertEqual(self.sql("SELECT id FROM technician_photos"), [{"id": 101}])
         self.assertEqual(
             self.sql("SELECT status FROM massage_shift_media WHERE message_id=501"),
-            [{"status": "deleted"}],
+            [{"status": "review_required"}],
         )
-        sync_archive.assert_called_once()
+        sync_archive.assert_not_called()
+        self.sql("UPDATE technician_photos SET status='matched' WHERE id=101")
+        self.sql("INSERT INTO staff_slots VALUES(1,'029',7)")
+        self.sql(
+            "INSERT INTO massage_channel_posts(staff_id,channel_id,code,msg_id) VALUES(7,%s,'029',401)",
+            (massage_channel.CHANNEL_ID,),
+        )
+        with patch.object(massage_channel, "schedule_photo_attendance_refresh"):
+            self.assertTrue(cleanup.run_once(bot))
+        bot.delete_message.assert_called_once_with(int(massage_channel.CHANNEL_ID), 501, timeout=20)
 
 
 if __name__ == "__main__":

@@ -119,6 +119,23 @@ def _save_price_tags(cur, staff_id, tags, seen_at):
                     (json.dumps(sorted(set(tags))), seen_at, staff_id, seen_at))
 
 
+def fill_pending_service_tags(cur, staff_id, tags, seen_at):
+    if not tags:
+        return
+    cur.execute("SELECT price_tags_json FROM staff_members WHERE id=%s FOR UPDATE", (staff_id,))
+    row = cur.fetchone()
+    if not row:
+        raise ValueError("人员档案不存在")
+    stored = row["price_tags_json"]
+    if isinstance(stored, str):
+        stored = json.loads(stored)
+    stored = stored or []
+    if not isinstance(stored, list) or not all(isinstance(tag, str) for tag in stored):
+        raise ValueError("人员档案项目格式无效")
+    if not any(tag.startswith("service:") for tag in stored):
+        _save_price_tags(cur, staff_id, stored + tags, seen_at)
+
+
 def archive_channel_media(
     venue_id, code, file_id, channel_id, msg_id, seen_at, *,
     media_type="photo", image_hash=None,
@@ -134,7 +151,7 @@ def archive_channel_media(
                     staff_id = _person(cur, venue_id, str(code), seen_at)
                     cur.execute(
                         """
-                        SELECT id,media_type,file_id
+                        SELECT id,media_type,file_id,image_hash
                         FROM staff_photos
                         WHERE staff_id=%s
                         ORDER BY id
@@ -177,6 +194,49 @@ def archive_channel_media(
         conn.close()
 
 
+def archive_massage_attendance_photo(code, file_id, channel_id, msg_id, seen_at, image_hash=None):
+    from massage_channel import register_post
+
+    conn = get_conn()
+    locked = False
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT GET_LOCK('venue_staff_archive',15) AS acquired")
+            locked = bool(cur.fetchone()["acquired"])
+            if not locked:
+                raise RuntimeError("Staff archive synchronization lock unavailable")
+            cur.execute(
+                """
+                SELECT m.id,m.blocked,m.ended_at,m.deleted_at,post.msg_id AS archive_msg_id
+                FROM staff_slots slot
+                JOIN staff_members m ON m.id=slot.staff_id
+                LEFT JOIN massage_channel_posts post
+                  ON post.staff_id=m.id AND post.channel_id=%s
+                WHERE slot.venue_id=1 AND slot.code=%s
+                """,
+                (str(channel_id), str(code)),
+            )
+            member = cur.fetchone()
+            if member and (member["blocked"] or member["ended_at"] or member["deleted_at"]):
+                raise ValueError("人员档案已停用，不能自动归档出勤照片")
+            if member and member["archive_msg_id"]:
+                return {"staff_id": member["id"], "created_post": False}
+            archived = archive_channel_media(
+                1, code, file_id, channel_id, msg_id, seen_at,
+                media_type="photo", image_hash=image_hash,
+            )
+            archive_msg_id = register_post(
+                archived["staff_id"], code, msg_id, channel_id=channel_id,
+                preserve_existing=True,
+            )
+            return {"staff_id": archived["staff_id"], "created_post": archive_msg_id == msg_id}
+    finally:
+        if locked:
+            with conn.cursor() as cur:
+                cur.execute("SELECT RELEASE_LOCK('venue_staff_archive')")
+        conn.close()
+
+
 def synchronize(cur):
     placeholders = ",".join(["%s"] * len(VENUE_IDS))
     cur.execute(f"SELECT * FROM attendance_daily WHERE venue_id IN ({placeholders}) "
@@ -206,7 +266,10 @@ def synchronize(cur):
                 if board:
                     tags.append("board:" + board)
             tags.extend("service:" + item["category"] for item in mappings if item["technician_code"] == code)
-            _save_price_tags(cur, staff_id, tags, row["created_at"])
+            if row["venue_id"] == 1:
+                fill_pending_service_tags(cur, staff_id, tags, row["created_at"])
+            else:
+                _save_price_tags(cur, staff_id, tags, row["created_at"])
         if saved and saved["fingerprint"] == digest:
             continue
         shift = row["duty_shift"]
@@ -237,6 +300,18 @@ def synchronize(cur):
             continue
         if row["venue_id"] not in {4, 5, 6} and row["status"] != "matched":
             continue
+        if row["venue_id"] == 1:
+            cur.execute(
+                """
+                SELECT post.msg_id FROM staff_slots slot
+                JOIN massage_channel_posts post ON post.staff_id=slot.staff_id
+                WHERE slot.venue_id=1 AND slot.code=%s AND post.channel_id=%s
+                """,
+                (code, row["channel_id"]),
+            )
+            post = cur.fetchone()
+            if not post or post["msg_id"] != row["msg_id"]:
+                continue
         cur.execute("SELECT staff_id,photo_id FROM staff_photo_sources WHERE source_id=%s", (row["id"],))
         saved = cur.fetchone()
         staff_id = saved["staff_id"] if saved else _person(cur, row["venue_id"], code, row["created_at"])

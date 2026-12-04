@@ -1,5 +1,5 @@
 """Roll over massage attendance while preserving linked staff archive posts."""
-from datetime import datetime, timedelta
+from datetime import datetime
 import logging
 
 import pymysql
@@ -152,7 +152,6 @@ def start_current_shift(published_at, *, bot=None, now=None):
     if shift_start != current_shift_window(now or datetime.now())[0]:
         return False
 
-    previous_shift_start = shift_start - timedelta(hours=12)
     queued_count = 0
     has_attendance = False
     conn = get_conn()
@@ -189,9 +188,9 @@ def start_current_shift(published_at, *, bot=None, now=None):
                     """
                     UPDATE massage_shift_media
                     SET status='queued',replacement_message_id=NULL,error=NULL
-                    WHERE shift_start=%s AND status='retained'
+                    WHERE shift_start<%s AND status='retained'
                     """,
-                    (previous_shift_start,),
+                    (shift_start,),
                 )
                 queued_count = cur.rowcount
                 _delete_history(cur, attendance)
@@ -211,7 +210,7 @@ def start_current_shift(published_at, *, bot=None, now=None):
     finally:
         conn.close()
     if has_attendance and bot is not None:
-        _schedule_refresh_if_done(bot, previous_shift_start)
+        _schedule_refresh_if_done(bot)
     return queued_count > 0
 
 
@@ -290,18 +289,16 @@ def _retry_after(error):
     return 30
 
 
-def _schedule_refresh_if_done(bot, shift_start):
+def _schedule_refresh_if_done(bot):
     conn = get_conn()
     try:
         with conn.cursor() as cur:
             cur.execute(
                 """
                 SELECT 1 FROM massage_shift_media
-                WHERE shift_start=%s
-                  AND status IN ('queued','reposted','directory_updated')
+                WHERE status IN ('queued','reposted','directory_updated')
                 LIMIT 1
-                """,
-                (shift_start,),
+                """
             )
             if cur.fetchone():
                 return
@@ -382,7 +379,7 @@ def _repost_archive_post(bot, conn, cur, row, archive):
             "按摩档案照片缺少可重发文件，保留原帖 msg=%s",
             row["message_id"],
         )
-        _schedule_refresh_if_done(bot, row["shift_start"])
+        _schedule_refresh_if_done(bot)
         return True
 
     from massage_channel import _staff_markup, staff_caption
@@ -437,7 +434,7 @@ def _repost_archive_post(bot, conn, cur, row, archive):
             row["message_id"],
             error.error_code,
         )
-        _schedule_refresh_if_done(bot, row["shift_start"])
+        _schedule_refresh_if_done(bot)
         return True
     except (requests.RequestException, ValueError):
         _finish(cur, row, "repost_uncertain", "Telegram send result unknown")
@@ -622,7 +619,7 @@ def _delete_old_message(bot, conn, cur, row):
                 row["message_id"],
                 error.error_code,
             )
-            _schedule_refresh_if_done(bot, row["shift_start"])
+            _schedule_refresh_if_done(bot)
             return True
     except (requests.RequestException, ValueError):
         logger.exception(
@@ -639,7 +636,7 @@ def _delete_old_message(bot, conn, cur, row):
         "已删除名玺按摩上班次出勤照片 msg=%s",
         row["message_id"],
     )
-    _schedule_refresh_if_done(bot, row["shift_start"])
+    _schedule_refresh_if_done(bot)
     return True
 
 
@@ -655,6 +652,22 @@ def run_once(bot):
             return False
         cur.execute(
             """
+            UPDATE massage_shift_media media
+            JOIN technician_photos photo
+              ON photo.venue_id=%s AND photo.channel_id=%s
+             AND photo.msg_id=media.message_id AND photo.status='matched'
+            JOIN staff_slots slot ON slot.venue_id=photo.venue_id
+                                 AND slot.code=photo.technician_code
+            JOIN massage_channel_posts post ON post.staff_id=slot.staff_id
+                                           AND post.channel_id=photo.channel_id
+            SET media.status='queued',media.error=NULL
+            WHERE media.status='review_required'
+            """,
+            (VENUE_ID, CHANNEL_ID),
+        )
+        conn.commit()
+        cur.execute(
+            """
             SELECT message_id,shift_start,status,replacement_message_id
             FROM massage_shift_media
             WHERE status IN ('queued','reposted','directory_updated')
@@ -668,7 +681,7 @@ def run_once(bot):
         if _protected(cur, row["message_id"]):
             _finish(cur, row, "protected")
             conn.commit()
-            _schedule_refresh_if_done(bot, row["shift_start"])
+            _schedule_refresh_if_done(bot)
             return False
         cur.execute(
             """
@@ -741,6 +754,31 @@ def run_once(bot):
             return True
 
         if row["status"] == "queued":
+            cur.execute(
+                """
+                SELECT photo.status,
+                       EXISTS(
+                           SELECT 1 FROM staff_slots slot
+                           JOIN massage_channel_posts post ON post.staff_id=slot.staff_id
+                                                        AND post.channel_id=photo.channel_id
+                           WHERE slot.venue_id=photo.venue_id
+                             AND slot.code=photo.technician_code
+                       ) AS has_archive
+                FROM technician_photos photo
+                WHERE photo.venue_id=%s AND photo.channel_id=%s AND photo.msg_id=%s
+                """,
+                (VENUE_ID, CHANNEL_ID, row["message_id"]),
+            )
+            photo = cur.fetchone()
+            if not photo or photo["status"] != "matched" or not photo["has_archive"]:
+                _finish(cur, row, "review_required", "Photo or staff archive not confirmed")
+                conn.commit()
+                logger.warning(
+                    "按摩旧照片或人员档案未确认，保留待核对 msg=%s",
+                    row["message_id"],
+                )
+                _schedule_refresh_if_done(bot)
+                return False
             sync_staff_archive()
             archive = _archive_post(cur, row["message_id"])
             if archive:

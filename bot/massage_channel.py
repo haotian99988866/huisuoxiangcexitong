@@ -23,7 +23,7 @@ CHANNEL_ID = "-1002324026180"
 VENUE_ID = 1
 DIRECTORY_MESSAGE_ID = 4939
 SYNC_DELAY = 75
-EDIT_INTERVAL = 3.5
+EDIT_INTERVAL = 5
 _timers = {}
 _timers_lock = threading.Lock()
 _attendance_timers = {}
@@ -268,11 +268,9 @@ def record_photo_attendance_code(code, published_at):
                     )
                 duty_date = attendance["duty_date"]
                 duty_shift = attendance["duty_shift"]
-                photo_only = attendance.get("attendance_origin") == "photo"
             else:
                 duty_date = shift_start.date()
                 duty_shift = shift
-                photo_only = True
                 cur.execute(
                     """
                     DELETE st
@@ -305,24 +303,23 @@ def record_photo_attendance_code(code, published_at):
                         code,
                     ),
                 )
-            if photo_only:
-                cur.execute(
-                    """
-                    INSERT IGNORE INTO service_item_technicians
-                        (service_item_id,duty_date,technician_code)
-                    SELECT si.id,%s,m.code
-                    FROM staff_slots slot
-                    JOIN staff_members m ON m.id=slot.staff_id
-                    JOIN service_items si ON si.venue_id=m.venue_id
-                    WHERE slot.venue_id=%s AND slot.code=%s
-                      AND m.venue_id=%s AND m.code=slot.code
-                      AND m.active_from<=%s AND m.ended_at IS NULL
-                      AND m.deleted_at IS NULL AND m.blocked=0
-                      AND JSON_CONTAINS(m.price_tags_json,
-                                        JSON_QUOTE(CONCAT('service:',si.category)))
-                    """,
-                    (duty_date, VENUE_ID, code, VENUE_ID, published_at),
-                )
+            cur.execute(
+                """
+                INSERT IGNORE INTO service_item_technicians
+                    (service_item_id,duty_date,technician_code)
+                SELECT si.id,%s,m.code
+                FROM staff_slots slot
+                JOIN staff_members m ON m.id=slot.staff_id
+                JOIN service_items si ON si.venue_id=m.venue_id
+                WHERE slot.venue_id=%s AND slot.code=%s
+                  AND m.venue_id=%s AND m.code=slot.code
+                  AND m.active_from<=%s AND m.ended_at IS NULL
+                  AND m.deleted_at IS NULL AND m.blocked=0
+                  AND JSON_CONTAINS(m.price_tags_json,
+                                    JSON_QUOTE(CONCAT('service:',si.category)))
+                """,
+                (duty_date, VENUE_ID, code, VENUE_ID, published_at),
+            )
         conn.commit()
         return {
             "duty_date": duty_date,
@@ -485,6 +482,48 @@ def sync_staff_post(bot, staff_id, code, msg_id):
         _staff_markup(staff_id, code),
     )
     schedule_directory_refresh(bot)
+
+
+def sync_missing_staff_posts(bot, published_at):
+    shift_start, shift_end, _ = current_shift_window(published_at)
+    if shift_start != current_shift_window()[0]:
+        return 0
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT photo.technician_code,photo.file_id,photo.channel_id,photo.msg_id,
+                       photo.image_hash,photo.created_at
+                FROM technician_photos photo
+                WHERE photo.venue_id=%s AND photo.channel_id=%s
+                  AND photo.created_at >= %s AND photo.created_at < %s
+                  AND photo.status='matched' AND photo.technician_code IS NOT NULL
+                  AND NOT EXISTS (
+                      SELECT 1 FROM staff_slots slot
+                      JOIN massage_channel_posts post ON post.staff_id=slot.staff_id
+                                                     AND post.channel_id=photo.channel_id
+                      WHERE slot.venue_id=photo.venue_id AND slot.code=photo.technician_code
+                  )
+                ORDER BY photo.created_at,photo.id
+                """,
+                (VENUE_ID, CHANNEL_ID, shift_start, shift_end),
+            )
+            photos = cur.fetchall()
+    finally:
+        conn.close()
+    from staff_archive import archive_massage_attendance_photo
+
+    created = 0
+    for photo in photos:
+        archived = archive_massage_attendance_photo(
+            photo["technician_code"], photo["file_id"], photo["channel_id"],
+            photo["msg_id"], photo["created_at"], image_hash=photo["image_hash"],
+        )
+        if archived["created_post"]:
+            sync_staff_post(bot, archived["staff_id"], photo["technician_code"], photo["msg_id"])
+            created += 1
+    return created
 
 
 def _directory_data():

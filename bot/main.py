@@ -51,6 +51,7 @@ from massage_channel import (
     record_photo_attendance_code,
     schedule_photo_attendance_refresh,
     seed_current_posts as seed_massage_channel_posts,
+    sync_missing_staff_posts as sync_missing_massage_staff_posts,
     sync_staff_post as sync_massage_staff_post,
 )
 from movies import ensure_tables as ensure_movie_tables, save_movie_message
@@ -1083,17 +1084,16 @@ def handle_photo_message(message):
     )
 
     if venue_config["venue_id"] == 1:
-        from staff_archive import archive_channel_media
-        archive_code = result.get("technician_code") or labeled_code
+        from staff_archive import archive_massage_attendance_photo
+        archive_code = result.get("technician_code") if result.get("status") == "matched" else None
         if archive_code:
-            archived = archive_channel_media(
-                1,
+            archived = archive_massage_attendance_photo(
                 archive_code,
                 file_id,
                 chat_id_str,
                 message.message_id,
                 datetime.fromtimestamp(message.date),
-                media_type="photo",
+                image_hash=result.get("image_hash"),
             )
             sync_massage_staff_post(
                 bot,
@@ -1243,13 +1243,15 @@ def handle_attendance_text(message):
             from massage_shift_cleanup import start_current_shift
 
             try:
+                sync_missing_massage_staff_posts(bot, datetime.fromtimestamp(message.date))
                 start_current_shift(
                     datetime.fromtimestamp(message.date),
                     bot=bot,
                 )
-            except (pymysql.MySQLError, RuntimeError):
+            except (pymysql.MySQLError, RuntimeError, ValueError,
+                    telebot.apihelper.ApiTelegramException, requests.RequestException):
                 logger.exception(
-                    "Failed to clean previous massage shift after attendance %s",
+                    "Failed to reconcile massage archive or clean history after attendance %s",
                     message.message_id,
                 )
                 raise
@@ -1584,6 +1586,11 @@ if __name__ == "__main__":
     ensure_staff_tables()
     ensure_massage_channel_tables()
     seed_massage_channel_posts()
+    try:
+        sync_missing_massage_staff_posts(bot, datetime.now())
+    except (pymysql.MySQLError, RuntimeError, ValueError,
+            telebot.apihelper.ApiTelegramException, requests.RequestException):
+        logger.exception("按摩当班人员档案补建失败，请核对后重试")
     schedule_photo_attendance_refresh(bot, datetime.now())
     start_staff_worker()
     from mingxi_photo_archive_updates import start_worker as start_mingxi_photo_archive_worker

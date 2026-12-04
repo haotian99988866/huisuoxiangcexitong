@@ -62,6 +62,7 @@ class ParseAttendanceTextTests(unittest.TestCase):
     ):
         connection = get_connection.return_value
         cursor = connection.cursor.return_value
+        cursor.fetchone.return_value = None
 
         ok, _ = save_daily_attendance(
             1,

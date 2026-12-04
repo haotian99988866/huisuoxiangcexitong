@@ -84,10 +84,11 @@ class StaffArchiveTests(unittest.TestCase):
                 patch.object(main, "parse_caption", return_value=([], "")), \
                 patch.object(main, "save_technician_photo", return_value={
                     "id": 42, "status": "matched", "technician_code": "029",
+                    "image_hash": "0123456789abcdef",
                 }), \
-                patch("staff_archive.archive_channel_media", return_value={
+                patch("staff_archive.archive_massage_attendance_photo", return_value={
                     "staff_id": 12,
-                }), \
+                }) as archive, \
                 patch.object(main, "sync_massage_staff_post") as sync_post, \
                 patch.object(main, "record_photo_attendance_code") as record_code, \
                 patch.object(main, "schedule_photo_attendance_refresh") as schedule, \
@@ -97,10 +98,40 @@ class StaffArchiveTests(unittest.TestCase):
 
         sync_post.assert_called_once_with(bot, 12, "029", 501)
         published_at = datetime.fromtimestamp(message.date)
+        archive.assert_called_once_with(
+            "029", "file", str(message.chat.id), 501, published_at,
+            image_hash="0123456789abcdef",
+        )
         record_code.assert_called_once_with("029", published_at)
         schedule.assert_called_once_with(bot, published_at)
         track_photo.assert_called_once_with(message)
         start_shift.assert_called_once_with(published_at, bot=bot)
+
+    def test_conflicting_massage_caption_does_not_archive_or_record_attendance(self):
+        import main
+
+        message = SimpleNamespace(
+            chat=SimpleNamespace(id=-1002324026180), message_id=501, date=1795626000,
+            content_type="photo", photo=[SimpleNamespace(file_id="file")], caption="工号：009",
+        )
+        bot = MagicMock()
+        bot.get_file.return_value.file_path = "image"
+        bot.download_file.return_value = b"image"
+        with patch.object(main, "bot", bot), \
+                patch.object(main, "record_channel_activity"), \
+                patch.object(main, "save_delivery_media"), \
+                patch.object(main, "schedule_footer"), \
+                patch.object(main, "parse_caption", return_value=([], "")), \
+                patch.object(main, "save_technician_photo", return_value={
+                    "id": 42, "status": "pending_review", "technician_code": None,
+                    "candidate_codes": ["009", "090"],
+                }), \
+                patch("staff_archive.archive_massage_attendance_photo") as archive, \
+                patch.object(main, "record_photo_attendance_code") as record_code, \
+                patch("massage_shift_cleanup.record_photo"):
+            main.handle_photo_message(message)
+        archive.assert_not_called()
+        record_code.assert_not_called()
 
     def test_full_staff_list_exceeds_old_page_size_and_retains_visibility_guards(self):
         for admin in (False, True):
@@ -209,6 +240,59 @@ class StaffArchiveTests(unittest.TestCase):
         conn.commit.assert_called_once()
 
     @patch("staff_archive.get_conn")
+    def test_archive_channel_media_reuses_identical_image_with_new_file_id(self, get_conn):
+        cur = get_conn.return_value.cursor.return_value.__enter__.return_value
+        cur.fetchall.return_value = [{
+            "id": 8, "media_type": "photo", "file_id": "old",
+            "image_hash": "0123456789abcdef",
+        }]
+        with patch.object(staff_archive, "_person", return_value=6):
+            result = staff_archive.archive_channel_media(
+                1, "029", "new", "-1002324026180", 5001,
+                datetime(2026, 11, 23, 10), image_hash="0123456789abcdef",
+            )
+        self.assertEqual(result["media_id"], 8)
+        queries = [call.args[0] for call in cur.execute.call_args_list]
+        self.assertTrue(any("SELECT id,media_type,file_id,image_hash" in query for query in queries))
+        self.assertFalse(any("INSERT INTO staff_photos" in query for query in queries))
+
+    @patch("massage_channel.register_post")
+    @patch("staff_archive.archive_channel_media")
+    @patch("staff_archive.get_conn")
+    def test_existing_massage_archive_does_not_absorb_new_duty_photo(self, get_conn, archive, register):
+        cur = get_conn.return_value.cursor.return_value.__enter__.return_value
+        cur.fetchone.side_effect = [
+            {"acquired": 1},
+            {"id": 6, "blocked": False, "ended_at": None, "deleted_at": None,
+             "archive_msg_id": 4908},
+        ]
+        result = staff_archive.archive_massage_attendance_photo(
+            "029", "file", "-1002324026180", 501, datetime(2026, 12, 1, 12),
+        )
+        self.assertEqual(result, {"staff_id": 6, "created_post": False})
+        archive.assert_not_called()
+        register.assert_not_called()
+
+    @patch("massage_channel.register_post", return_value=501)
+    @patch("staff_archive.archive_channel_media", return_value={"staff_id": 6})
+    @patch("staff_archive.get_conn")
+    def test_new_massage_person_photo_becomes_fixed_archive(self, get_conn, archive, register):
+        cur = get_conn.return_value.cursor.return_value.__enter__.return_value
+        cur.fetchone.side_effect = [{"acquired": 1}, None]
+        seen = datetime(2026, 12, 1, 12)
+        result = staff_archive.archive_massage_attendance_photo(
+            "118", "file", "-1002324026180", 501, seen, image_hash="0123456789abcdef",
+        )
+        self.assertEqual(result, {"staff_id": 6, "created_post": True})
+        archive.assert_called_once_with(
+            1, "118", "file", "-1002324026180", 501, seen,
+            media_type="photo", image_hash="0123456789abcdef",
+        )
+        register.assert_called_once_with(
+            6, "118", 501, channel_id="-1002324026180", preserve_existing=True,
+        )
+
+    @patch("staff_archive.get_conn")
     @patch("staff_archive.synchronize")
     def test_sync_failure_rolls_back_and_releases_lock(self, synchronize, get_conn):
         conn = get_conn.return_value
@@ -264,6 +348,21 @@ class StaffArchiveTests(unittest.TestCase):
         }
         cur = Mock()
         cur.fetchall.side_effect = [[], [source]]
+        with patch.object(staff_archive, "_person") as person:
+            staff_archive.synchronize(cur)
+        person.assert_not_called()
+        self.assertFalse(any("INSERT INTO staff_photos" in call.args[0]
+                             for call in cur.execute.call_args_list))
+
+    def test_synchronize_does_not_convert_massage_duty_photo_to_archive(self):
+        source = {
+            "id": 31, "venue_id": 1, "technician_code": "029",
+            "file_id": "file", "status": "matched", "created_at": datetime.now(),
+            "channel_id": "-1002324026180", "msg_id": 501,
+        }
+        cur = Mock()
+        cur.fetchall.side_effect = [[], [source]]
+        cur.fetchone.return_value = {"msg_id": 401}
         with patch.object(staff_archive, "_person") as person:
             staff_archive.synchronize(cur)
         person.assert_not_called()

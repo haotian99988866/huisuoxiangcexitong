@@ -4,6 +4,7 @@ import re
 import threading
 from datetime import datetime
 
+import cv2
 import numpy as np
 import pymysql
 import requests
@@ -318,22 +319,105 @@ def classify_ocr_detections(detections, roster_codes, venue_id=None):
     }
 
 
+def _massage_badge_crop(image):
+    height, width = image.shape[:2]
+    rgb = image.astype(np.int16)
+    red = rgb[:, :, 0]
+    mask = ((red > 150) & (red * 5 > rgb[:, :, 1] * 8)
+            & (red * 5 > rgb[:, :, 2] * 8)).astype(np.uint8)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(mask, 8)
+    if count < 2:
+        return None
+    order = np.argsort(stats[1:, cv2.CC_STAT_AREA])[::-1] + 1
+    index = int(order[0])
+    x, y, badge_width, badge_height, area = (int(value) for value in stats[index])
+    if (len(order) > 1 and stats[order[1], cv2.CC_STAT_AREA] >= area * 0.5):
+        return None
+    if (not 0.02 <= area / (width * height) <= 0.25
+            or not 1.1 <= badge_width / badge_height <= 1.4
+            or not 0.58 <= area / (badge_width * badge_height) <= 0.8):
+        return None
+    component = (labels[y:y + badge_height, x:x + badge_width] == index).astype(np.uint8)
+    component = cv2.resize(component, (100, 100), interpolation=cv2.INTER_NEAREST)
+    if (component[2:10, 15:40].mean() < 0.6
+            or component[2:10, 60:85].mean() < 0.6
+            or component[0:8, 45:55].mean() > 0.2
+            or component[90:98, 45:55].mean() < 0.6
+            or component[90:98, 0:30].mean() > 0.1
+            or component[90:98, 70:100].mean() > 0.1):
+        return None
+    padding = int(max(badge_width, badge_height) * 0.12)
+    return image[max(0, y - padding):min(height, y + badge_height + padding),
+                 max(0, x - padding):min(width, x + badge_width + padding)]
+
+
 def recognize_technician_code(image_bytes, roster_codes, venue_id=None):
     try:
         with Image.open(io.BytesIO(image_bytes)) as source:
             image = ImageOps.exif_transpose(source).convert("RGB")
             image_array = np.asarray(image)
-        output = _get_engine()(image_array)
+        engine = _get_engine()
+        output = engine(image_array, use_cls=False) if venue_id == 1 else engine(image_array)
         texts = output.txts if output.txts is not None else []
         scores = output.scores if output.scores is not None else []
         detections = [
             (None, text, confidence)
             for text, confidence in zip(texts, scores)
         ]
+        result = classify_ocr_detections(detections, roster_codes, venue_id)
+        if venue_id == 1:
+            badge = _massage_badge_crop(image_array)
+            if badge is not None:
+                badge_output = engine(badge, use_cls=False)
+                badge_texts = badge_output.txts if badge_output.txts is not None else []
+                badge_scores = badge_output.scores if badge_output.scores is not None else []
+                badge_result = classify_ocr_detections(
+                    [(None, text, confidence) for text, confidence in zip(badge_texts, badge_scores)],
+                    roster_codes,
+                    venue_id,
+                )
+                badge_codes = badge_result["candidate_codes"]
+                explicit = extract_labeled_technician_code(result["ocr_text"])
+                explicit_valid = bool(explicit and re.fullmatch(r"\d{2,3}", explicit))
+                valid_badge = (len(badge_codes) == 1 and badge_result["ocr_confidence"] is not None
+                        and badge_result["ocr_confidence"] >= MIN_OCR_CONFIDENCE
+                        and any(line.strip() == badge_codes[0]
+                                for line in badge_result["ocr_text"].splitlines()))
+                if valid_badge and explicit_valid:
+                    if _normalize_code(explicit) != _normalize_code(badge_codes[0]):
+                        result.update(
+                            candidate_codes=sorted({explicit, badge_codes[0]}),
+                            technician_code=None,
+                            status="pending_review",
+                            ocr_error="BadgeConflict",
+                        )
+                        return result
+                if (valid_badge and
+                        (explicit_valid or not _technician_code_label_pattern.search(result["ocr_text"]))):
+                    return badge_result
+            oriented = engine(image_array, use_cls=True)
+            oriented_texts = oriented.txts if oriented.txts is not None else []
+            oriented_scores = oriented.scores if oriented.scores is not None else []
+            oriented_detections = [
+                (None, text, confidence)
+                for text, confidence in zip(oriented_texts, oriented_scores)
+            ]
+            alternative = classify_ocr_detections(oriented_detections, roster_codes, venue_id)
+            if set(result["candidate_codes"]) != set(alternative["candidate_codes"]):
+                result.update(
+                    candidate_codes=sorted(
+                        set(result["candidate_codes"]) | set(alternative["candidate_codes"])
+                    ),
+                    technician_code=None,
+                    status="pending_review",
+                    ocr_error="OrientationConflict",
+                )
+        return result
     except (
         UnidentifiedImageError,
         OSError,
         RuntimeError,
+        cv2.error,
         ValueError,
         requests.RequestException,
     ) as exc:
@@ -343,42 +427,50 @@ def recognize_technician_code(image_bytes, roster_codes, venue_id=None):
             "ocr_error": type(exc).__name__,
         }
 
-    return classify_ocr_detections(detections, roster_codes, venue_id)
-
-
 def _massage_archive_match(recognition, image_hash, published_at):
     candidates = recognition["candidate_codes"]
     if (recognition["status"] != "pending_review" or len(candidates) != 1
-            or not image_hash or recognition["ocr_confidence"] is None
+            or recognition.get("ocr_error")
+            or recognition["ocr_confidence"] is None
             or recognition["ocr_confidence"] < MIN_OCR_CONFIDENCE):
+        return None
+    text = recognition["ocr_text"] or ""
+    if re.search(r"年龄|身高|体重|胸围|岁", text):
+        return None
+    if not any(line.strip() == candidates[0] for line in text.splitlines()):
         return None
     conn = get_conn()
     try:
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT m.id,m.code,p.image_hash
+                SELECT m.id,m.code,m.active_from,m.ended_at,m.deleted_at,m.blocked,
+                       slot.staff_id AS current_staff_id,p.image_hash
                 FROM staff_members m
-                JOIN staff_slots slot ON slot.staff_id=m.id
+                LEFT JOIN staff_slots slot ON slot.staff_id=m.id
                     AND slot.venue_id=m.venue_id AND slot.code=m.code
                 LEFT JOIN staff_photos p ON p.staff_id=m.id AND p.image_hash IS NOT NULL
-                WHERE m.venue_id=1 AND m.active_from<=%s
-                  AND m.ended_at IS NULL AND m.deleted_at IS NULL AND m.blocked=0
+                WHERE m.venue_id=1
                 """,
-                (published_at,),
             )
             rows = cur.fetchall()
     finally:
         conn.close()
     numeric = _normalize_code(candidates[0])
-    matching_codes = {row["id"]: row["code"] for row in rows
-                      if re.fullmatch(r"\d{2,3}", row["code"])
-                      and _normalize_code(row["code"]) == numeric}
-    matching_images = {row["id"] for row in rows if row["image_hash"]
+    code_rows = [row for row in rows
+                 if re.fullmatch(r"\d{2,3}", row["code"])
+                 and _normalize_code(row["code"]) == numeric]
+    active = {row["id"]: row["code"] for row in code_rows
+              if row["current_staff_id"] == row["id"]
+              and row["active_from"] <= published_at and row["ended_at"] is None
+              and row["deleted_at"] is None and not row["blocked"]}
+    if len(active) > 1 or (code_rows and not active):
+        return None
+    matching_images = {row["id"] for row in rows if image_hash and row["image_hash"]
                        and distance(image_hash, row["image_hash"]) <= SAME_IMAGE_DISTANCE}
-    if len(matching_codes) == 1 and matching_images == set(matching_codes):
-        return next(iter(matching_codes.values()))
-    return None
+    if matching_images and matching_images != set(active):
+        return None
+    return next(iter(active.values())) if active else candidates[0]
 
 
 def save_technician_photo(
@@ -451,16 +543,25 @@ def save_technician_photo(
         venue_id == 1
         and labeled_code
         and re.fullmatch(r"\d{2,3}", str(labeled_code).strip())
-        and recognition["technician_code"] is None
     ):
         labeled_code = str(labeled_code).strip()
+        recognized_code = recognition["technician_code"]
+        candidates = recognition["candidate_codes"]
+        confidence = recognition["ocr_confidence"]
+        conflict = (
+            recognition["ocr_error"] in {"BadgeConflict", "OrientationConflict"}
+            or (recognized_code is not None
+                and _normalize_code(recognized_code) != _normalize_code(labeled_code))
+            or (len(candidates) == 1 and confidence is not None
+                and confidence >= MIN_OCR_CONFIDENCE
+                and _normalize_code(candidates[0]) != _normalize_code(labeled_code))
+        )
         recognition = {
             **recognition,
-            "candidate_codes": sorted(
-                set(recognition["candidate_codes"]) | {labeled_code}
-            ),
-            "technician_code": labeled_code,
-            "status": "matched",
+            "candidate_codes": sorted(set(candidates) | {labeled_code}),
+            "technician_code": None if conflict else recognized_code or labeled_code,
+            "status": "pending_review" if conflict else "matched",
+            "ocr_error": recognition["ocr_error"] or ("CaptionConflict" if conflict else None),
         }
     if venue_id == 2 and labeled_code and re.fullmatch(
         r"\d{2,4}", str(labeled_code).strip()
@@ -548,6 +649,7 @@ def save_technician_photo(
         return {
             "id": photo_id,
             "duty_date": duty_date,
+            "image_hash": image_hash,
             **recognition,
         }
     except pymysql.MySQLError:
@@ -579,7 +681,7 @@ def match_pending_technician_photos(
             shift_start, shift_end, _ = current_shift_window()
             cur.execute(
                 """
-                SELECT id, candidate_codes, ocr_confidence, ocr_text
+                SELECT id, candidate_codes, ocr_confidence, ocr_text, ocr_error
                 FROM technician_photos
                 WHERE venue_id = %s AND status = 'pending_review'
                       AND created_at >= %s AND created_at < %s
@@ -590,7 +692,7 @@ def match_pending_technician_photos(
         else:
             cur.execute(
                 """
-                SELECT id, candidate_codes, ocr_confidence, ocr_text
+                SELECT id, candidate_codes, ocr_confidence, ocr_text, ocr_error
                 FROM technician_photos
                 WHERE venue_id = %s AND duty_date = %s
                       AND status = 'pending_review'
@@ -599,6 +701,8 @@ def match_pending_technician_photos(
                 (venue_id, photo_date),
             )
         for photo in cur.fetchall():
+            if venue_id == 1 and photo.get("ocr_error") in {"OrientationConflict", "BadgeConflict"}:
+                continue
             candidates = [
                 code for code in (photo["candidate_codes"] or "").split(",") if code
             ]
