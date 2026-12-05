@@ -37,20 +37,20 @@ function NewsIcon({ name, ...props }) {
   return <svg {...props} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]} /></svg>
 }
 
-export default function Announcements({ service = null }) {
+export default function Announcements({ service = null, checkAlerts = false }) {
   const { id } = useParams()
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
   const pageValue = Number(params.get('page'))
   const requestedPage = Number.isInteger(pageValue) && pageValue > 0 && pageValue <= 100000 ? pageValue : 1
-  const basePath = service?.path || '/announcements'
-  const sectionTitle = service?.label || '东南亚大事件'
-  const listLabel = service ? '服务列表' : '资讯列表'
-  const listAction = service ? 'get_service_posts' : 'get_announcements'
-  const detailAction = service ? 'get_service_post' : 'get_announcement'
+  const basePath = checkAlerts ? '/check-alerts' : service?.path || '/announcements'
+  const sectionTitle = checkAlerts ? '查车 / 查护照' : service?.label || '东南亚大事件'
+  const listLabel = checkAlerts ? '提醒列表' : service ? '服务列表' : '资讯列表'
+  const listAction = checkAlerts ? 'get_check_alerts' : service ? 'get_service_posts' : 'get_announcements'
+  const detailAction = checkAlerts ? 'get_check_alert' : service ? 'get_service_post' : 'get_announcement'
   const categoryFields = service ? { category: service.key } : {}
   const filterParams = new URLSearchParams()
-  for (const name of service ? serviceFilterNames : ['region']) {
+  for (const name of checkAlerts ? [] : service ? serviceFilterNames : ['region']) {
     const value = params.get(name)
     if (value) filterParams.set(name, value)
   }
@@ -72,8 +72,8 @@ export default function Announcements({ service = null }) {
   const [fullscreen, setFullscreen] = useState(() => Boolean(window.Telegram?.WebApp?.isFullscreen))
   const [fontSize, setFontSize] = useModuleState('announcements.fontSize', 18)
   const [viewer, setViewer] = useState(null)
-  const allowed = service ? !getTenant() : hasAnnouncementAccess()
-  const parentPath = service ? '/services' : '/'
+  const allowed = service || checkAlerts ? !getTenant() : hasAnnouncementAccess()
+  const parentPath = service || checkAlerts ? '/services' : '/'
   const goBack = () => navigate(tenantPath(id ? historyPath : parentPath))
   useEffect(() => subscribeFullscreen(setFullscreen), [])
   useEffect(() => bindBackButton(() => navigate(tenantPath(id ? historyPath : parentPath))), [navigate, id, historyPath, parentPath])
@@ -155,11 +155,11 @@ export default function Announcements({ service = null }) {
   return <main className={`announcements-page${id ? ' news-reading' : ''}${fullscreen ? ' news-fullscreen' : ''}`}>
     <div className="news-sticky">
       {fullscreen && (id ? <div className="news-telegram-clearance" /> : <FullscreenAnnouncementBar />)}
-      {!id && <ModuleTabs active={service?.key || 'announcements'} />}
+      {!id && !checkAlerts && <ModuleTabs active={service?.key || 'announcements'} />}
       <div className="news-toolbar">
-        {(id || service) && !hasTelegramBackButton && <button className="news-icon-button" aria-label={id ? `返回${listLabel}` : '返回服务中心'} onClick={goBack}><NewsIcon name="back" /></button>}
+        {(id || service || checkAlerts) && !hasTelegramBackButton && <button className="news-icon-button" aria-label={id ? `返回${listLabel}` : '返回服务中心'} onClick={goBack}><NewsIcon name="back" /></button>}
         {id ? <Link className="news-toolbar-title" to={tenantPath(historyPath)}>{getTenant()?.brand_name || sectionTitle}</Link>
-          : <div className="news-list-heading"><h1>{service ? sectionTitle : fullscreen ? '最新资讯' : sectionTitle}</h1><span>{result ? `${result.total} 条` : '按时间更新'}</span></div>}
+          : <div className="news-list-heading"><h1>{service || checkAlerts ? sectionTitle : fullscreen ? '最新资讯' : sectionTitle}</h1><span>{result ? `${result.total} 条` : '按时间更新'}</span></div>}
         {id ? <div className="news-reading-actions">
           <Link className="news-all-link" to={tenantPath(historyPath)}>{service ? '全部信息' : '全部资讯'}</Link>
           <button className="news-font-button" onClick={() => setFontSize(value => value === 20 ? 16 : value + 2)}
@@ -170,7 +170,7 @@ export default function Announcements({ service = null }) {
       </div>
       {id && <ReadingProgress articleId={id} ready={Boolean(result)} />}
     </div>
-    {!id && allowed && <div className="news-region-filter">
+    {!id && allowed && !checkAlerts && <div className="news-region-filter">
       <label htmlFor="news-region">地区</label>
       <select id="news-region" value={filterFields.region || 'all'} onChange={event => {
         const next = new URLSearchParams()
@@ -185,7 +185,12 @@ export default function Announcements({ service = null }) {
       </select>
       <small>按标题地区标签筛选，未标注不代表没有地区。</small>
     </div>}
-    {allowed && !service && <div className="news-subscription">
+    {!id && allowed && checkAlerts && <p className="consumption-intro">信息按来源发布时间展示，现场情况可能已变化，请注意核实。</p>}
+    {allowed && checkAlerts && <div className="news-subscription">
+      <span>新提醒，机器人及时通知<span>主动订阅 · 随时取消</span></span>
+      <button type="button" onClick={() => navigate('/subscriptions')}>订阅 / 管理</button>
+    </div>}
+    {allowed && !service && !checkAlerts && <div className="news-subscription">
       <span>新资讯，机器人及时提醒<span>主动订阅 · 随时取消</span></span>
       <button type="button" onClick={() => openTelegramLink(`https://t.me/haotianzhaopian_bot?start=news${getTenant()?.slug ? `_${getTenant().slug}` : ''}`)}>订阅 / 管理</button>
     </div>}
@@ -198,7 +203,7 @@ export default function Announcements({ service = null }) {
               <header className="news-article-heading">
                 <span className="news-category">{result.category}</span>
                 <h1>{result.title}</h1>
-                <div className="news-byline"><span className="news-source-mark" aria-hidden="true">{service ? '介' : '讯'}</span><div><strong>{service ? sectionTitle : '频道资讯'}</strong><time dateTime={result.published_at}>{fullDateText(result.published_at)}</time></div></div>
+                <div className="news-byline"><span className="news-source-mark" aria-hidden="true">{service ? '介' : '讯'}</span><div><strong>{service || checkAlerts ? sectionTitle : '频道资讯'}</strong><time dateTime={result.published_at}>{fullDateText(result.published_at)}</time></div></div>
               </header>
               {result.media.length > 0 && <section className="news-attachments news-media-at-top" aria-label="相关图片与视频">
                 <div className="news-section-label"><span>相关影像</span><small>{result.media.length} 项 · 点击图片查看大图</small></div>

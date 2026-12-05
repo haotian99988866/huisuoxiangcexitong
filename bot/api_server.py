@@ -151,7 +151,7 @@ def tenant_context():
     slug = header if header is not None else query
     if slug is not None and request.path in {"/admin-hotel-save", "/admin-delivery-upload", "/admin-venue-recommendation-save"}:
         return jsonify({"error": "租户入口不开放后台上传管理"}), 403
-    if slug is not None and _view_endpoint() == "service_media":
+    if slug is not None and _view_endpoint() in {"service_media", "check_alert_media"}:
         return jsonify({"error": "租户入口暂未开放住宿和租车服务"}), 403
     if slug is not None and _view_endpoint() == "hotel_image":
         return jsonify({"error": "租户入口暂未开放酒店推荐"}), 403
@@ -1670,6 +1670,10 @@ if __name__ == "__main__":
     hotels.ensure_tables()
     from service_posts import ensure_tables as ensure_service_post_tables
     ensure_service_post_tables()
+    import check_alerts
+    check_alerts.ensure_tables()
+    import check_alert_subscription
+    check_alert_subscription.ensure_tables()
     venue_recommendations.ensure_tables()
     from music_social import ensure_tables as ensure_music_social_tables
     ensure_music_social_tables()

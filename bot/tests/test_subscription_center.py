@@ -8,6 +8,8 @@ import uuid
 import pymysql
 
 import price_catalog
+import check_alerts
+import check_alert_subscription as alerts
 import subscription_center as center
 from customer_records import RecordConflict
 from db import get_conn
@@ -31,6 +33,12 @@ class SubscriptionCenterTests(unittest.TestCase):
         patcher.start()
         cls.addClassCleanup(patcher.stop)
         center.ensure_tables()
+        for module in (check_alerts, alerts):
+            patcher = patch.object(module, "get_conn", side_effect=connect)
+            patcher.start()
+            cls.addClassCleanup(patcher.stop)
+        check_alerts.ensure_tables()
+        alerts.ensure_tables()
         with patch.object(price_catalog, "get_conn", side_effect=connect):
             price_catalog.ensure_tables()
         conn = connect()
@@ -76,8 +84,10 @@ class SubscriptionCenterTests(unittest.TestCase):
     def setUp(self):
         for table in ("subscription_center_requests", "delivery_scope_subscriptions", "delivery_scope_notifications",
                       "bot_subscriptions", "news_subscriptions", "channel_announcements", "news_deliveries",
-                      "staff_customer_subscriptions", "delivery_customer_subscriptions", "staff_members", "delivery_people"):
+                      "staff_customer_subscriptions", "delivery_customer_subscriptions", "staff_members", "delivery_people",
+                      "check_alert_deliveries", "check_alert_subscriptions", "check_alerts"):
             self.sql(f"DELETE FROM {table}")
+        self.sql("UPDATE check_alert_delivery_limits SET not_before=NULL WHERE id=1")
 
     def operation(self, kind="delivery", ident=7, enabled=True):
         return {"kind": kind, "id": ident, "enabled": enabled, "request_id": uuid.uuid4().hex}
@@ -138,6 +148,93 @@ class SubscriptionCenterTests(unittest.TestCase):
         center.save(self.operation("news", 0, False), 123)
         rows = self.sql("SELECT user_id,status FROM news_deliveries ORDER BY user_id")
         self.assertEqual(rows, [{"user_id": 123, "status": "skipped"}, {"user_id": 456, "status": "queued"}])
+
+    def test_check_subscription_only_notifies_fresh_messages_and_cancel_skips_queue(self):
+        self.sql("""INSERT INTO check_alerts(job_key,message_ids,body,media,published_at,enabled)
+                    VALUES('old','[]','旧提醒','[]',UTC_TIMESTAMP(),1)""")
+        center.save(self.operation("checks", 0), 123)
+        state = self.sql("SELECT start_id,subscribed_at FROM check_alert_subscriptions")[0]
+        center.save(self.operation("checks", 0), 123)
+        self.assertEqual(self.sql("SELECT start_id,subscribed_at FROM check_alert_subscriptions")[0], state)
+        self.sql("""INSERT INTO check_alerts(job_key,message_ids,body,media,published_at,enabled)
+            VALUES('historical','[]','历史补录','[]',DATE_SUB(UTC_TIMESTAMP(),INTERVAL 1 DAY),1),
+                  ('new','[]','西港查车','[]',DATE_ADD(UTC_TIMESTAMP(),INTERVAL 1 SECOND),1)""")
+        alerts.enqueue()
+        alerts.enqueue()
+        rows = self.sql("SELECT alert_id,status FROM check_alert_deliveries")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["status"], "queued")
+        self.assertEqual(self.sql("SELECT job_key FROM check_alerts WHERE id=%s", (rows[0]["alert_id"],))[0]["job_key"], "new")
+        self.assertTrue(next(item for item in center.catalog(123)["scopes"] if item["kind"] == "checks")["subscribed"])
+        center.save(self.operation("checks", 0, False), 123)
+        self.assertEqual(self.sql("SELECT status FROM check_alert_deliveries")[0]["status"], "skipped")
+        center.save(self.operation("checks", 0), 123)
+        alerts.enqueue()
+        self.assertEqual(len(self.sql("SELECT * FROM check_alert_deliveries")), 1)
+
+    def test_check_delivery_sent_once_with_details_and_unknown_outcome_not_retried(self):
+        center.save(self.operation("checks", 0), 123)
+        self.sql("""INSERT INTO check_alerts(job_key,message_ids,body,media,published_at,enabled)
+            VALUES('new','[]','西港查车\\n完整正文','[]',DATE_ADD(UTC_TIMESTAMP(),INTERVAL 1 SECOND),1)""")
+        alerts.enqueue()
+        row = alerts.claim()
+        bot = Mock()
+        bot.send_message.return_value = SimpleNamespace(message_id=88)
+        alerts.send(bot, row)
+        self.assertIn("西港查车", bot.send_message.call_args.args[1])
+        self.assertNotIn("完整正文", bot.send_message.call_args.args[1])
+        buttons = bot.send_message.call_args.kwargs["reply_markup"].to_dict()["inline_keyboard"]
+        self.assertTrue(buttons[0][0]["web_app"]["url"].endswith(f"/check-alerts/{row['alert_id']}"))
+        self.assertEqual(self.sql("SELECT status,result_id FROM check_alert_deliveries"),
+                         [{"status": "sent", "result_id": 88}])
+        self.assertIsNone(alerts.claim())
+        self.sql("UPDATE check_alert_delivery_limits SET not_before=NULL WHERE id=1")
+        self.sql("""INSERT INTO check_alerts(job_key,message_ids,body,media,published_at,enabled)
+            VALUES('next','[]','金边查车','[]',DATE_ADD(UTC_TIMESTAMP(),INTERVAL 1 SECOND),1)""")
+        alerts.enqueue()
+        bot.send_message.side_effect = TimeoutError("unknown result")
+        with self.assertLogs("check_alert_subscription", level="ERROR"):
+            alerts.send(bot, alerts.claim())
+        self.assertEqual(self.sql("SELECT status FROM check_alert_deliveries ORDER BY id"),
+                         [{"status": "sent"}, {"status": "uncertain"}])
+        self.sql("UPDATE check_alert_delivery_limits SET not_before=NULL WHERE id=1")
+        alerts.enqueue()
+        self.assertIsNone(alerts.claim())
+
+    def test_check_rate_limit_is_persistent_and_blocks_other_recipients(self):
+        from telebot import apihelper
+        center.save(self.operation("checks", 0), 123)
+        center.save(self.operation("checks", 0), 456)
+        self.sql("""INSERT INTO check_alerts(job_key,message_ids,body,media,published_at,enabled)
+            VALUES('new','[]','西港查车','[]',DATE_ADD(UTC_TIMESTAMP(),INTERVAL 1 SECOND),1)""")
+        alerts.enqueue()
+        row = alerts.claim()
+        bot = Mock()
+        bot.send_message.side_effect = apihelper.ApiTelegramException(
+            "sendMessage", None, {"error_code": 429, "description": "limited", "parameters": {"retry_after": 25}})
+        with self.assertLogs("check_alert_subscription", level="WARNING"):
+            alerts.send(bot, row)
+        self.assertIsNone(alerts.claim())
+        self.assertEqual(self.sql("SELECT status FROM check_alert_deliveries ORDER BY id"),
+                         [{"status": "queued"}, {"status": "queued"}])
+        self.assertEqual(self.sql("SELECT not_before>UTC_TIMESTAMP(6) AS waiting FROM check_alert_delivery_limits"),
+                         [{"waiting": 1}])
+
+    def test_check_blocked_user_does_not_change_other_subscriptions(self):
+        from telebot import apihelper
+        center.save(self.operation("checks", 0), 123)
+        center.save(self.operation("news", 0), 123)
+        self.sql("""INSERT INTO check_alerts(job_key,message_ids,body,media,published_at,enabled)
+            VALUES('new','[]','西港查车','[]',DATE_ADD(UTC_TIMESTAMP(),INTERVAL 1 SECOND),1)""")
+        alerts.enqueue()
+        bot = Mock()
+        bot.send_message.side_effect = apihelper.ApiTelegramException(
+            "sendMessage", None, {"error_code": 403, "description": "blocked"})
+        with self.assertLogs("check_alert_subscription", level="WARNING"):
+            alerts.send(bot, alerts.claim())
+        self.assertEqual(self.sql("SELECT active FROM check_alert_subscriptions"), [{"active": 0}])
+        self.assertEqual(self.sql("SELECT active FROM news_subscriptions"), [{"active": 1}])
+        self.assertEqual(self.sql("SELECT status FROM check_alert_deliveries"), [{"status": "failed"}])
 
     def test_people_use_existing_revision_and_idempotency_engine(self):
         for kind, delivery in (("staff", False), ("person", True)):

@@ -58,6 +58,10 @@ def catalog(user_id, venue_id=None):
             cur.execute("SELECT active FROM news_subscriptions WHERE user_id=%s", (user_id,))
             news = cur.fetchone()
             scopes = [{"kind": "news", "id": 0, "label": "昊天大事件", "subscribed": bool(news and news["active"])}]
+            cur.execute("SELECT active FROM check_alert_subscriptions WHERE user_id=%s", (user_id,))
+            alerts = cur.fetchone()
+            scopes.append({"kind": "checks", "id": 0, "label": "查车/查护照",
+                           "subscribed": bool(alerts and alerts["active"])})
             scopes += [{"kind": "venue" if row["id"] in SUBSCRIBE_VENUES else "delivery",
                         "id": row["id"], "label": row["name"],
                         "subscribed": row["id"] in (venue_subs if row["id"] in SUBSCRIBE_VENUES else delivery_subs)}
@@ -100,7 +104,7 @@ def save(data, user_id):
     from customer_records import RecordConflict
     from staff_customer_duty import save as save_person
     kind, ident, enabled, request_id = (data.get(key) for key in ("kind", "id", "enabled", "request_id"))
-    if (type(kind) is not str or kind not in {"venue", "delivery", "news", "staff", "person"} or type(ident) is not int
+    if (type(kind) is not str or kind not in {"venue", "delivery", "news", "checks", "staff", "person"} or type(ident) is not int
             or type(enabled) is not bool or not isinstance(request_id, str)
             or not re.fullmatch(r"[0-9a-f]{32}", request_id)):
         raise ValueError("订阅参数无效")
@@ -111,7 +115,7 @@ def save(data, user_id):
                             "request_id": request_id},
                            user_id, delivery=kind == "person")
     if ((kind == "venue" and ident not in SUBSCRIBE_VENUES)
-            or (kind == "delivery" and ident not in DELIVERY_VENUE_IDS) or (kind == "news" and ident != 0)):
+            or (kind == "delivery" and ident not in DELIVERY_VENUE_IDS) or (kind in {"news", "checks"} and ident != 0)):
         raise ValueError("订阅分类无效")
     digest = hashlib.sha256(json.dumps([kind, ident, enabled]).encode()).hexdigest()
     conn = get_conn()
@@ -138,6 +142,19 @@ def save(data, user_id):
                     cur.execute("DELETE FROM delivery_scope_subscriptions WHERE venue_id=%s AND user_id=%s", (ident, user_id))
                     cur.execute("UPDATE delivery_scope_notifications SET status='cancelled'"
                                 " WHERE venue_id=%s AND user_id=%s AND status='queued'", (ident, user_id))
+            elif kind == "checks":
+                if enabled:
+                    cur.execute("SELECT COALESCE(MAX(id),0) AS latest FROM check_alerts")
+                    latest = cur.fetchone()["latest"]
+                    cur.execute("""INSERT INTO check_alert_subscriptions(user_id,active,start_id,subscribed_at)
+                        VALUES (%s,1,%s,UTC_TIMESTAMP(6)) ON DUPLICATE KEY UPDATE
+                        start_id=IF(active=1,start_id,VALUES(start_id)),
+                        subscribed_at=IF(active=1,subscribed_at,VALUES(subscribed_at)),active=1""",
+                                (user_id, latest))
+                else:
+                    cur.execute("UPDATE check_alert_subscriptions SET active=0 WHERE user_id=%s", (user_id,))
+                    cur.execute("UPDATE check_alert_deliveries SET status='skipped',error='Unsubscribed'"
+                                " WHERE user_id=%s AND status='queued'", (user_id,))
             elif enabled:
                 cur.execute("SELECT COALESCE(MAX(id),0) AS latest FROM channel_announcements")
                 latest = cur.fetchone()["latest"]

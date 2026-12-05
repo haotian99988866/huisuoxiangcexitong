@@ -89,6 +89,8 @@ function Content() {
         <Route path="/personal" element={<Personal />} />
         <Route path="/personal-finance" element={<PersonalFinance />} />
         <Route path="/services" element={<Services />} />
+        <Route path="/check-alerts" element={<Announcements checkAlerts />} />
+        <Route path="/check-alerts/:id" element={<Announcements checkAlerts />} />
         {serviceFeeds.map(service => <Route key={service.key} path={service.path}
           element={<Announcements key={service.key} service={service} />} />)}
         {serviceFeeds.map(service => <Route key={`${service.key}-detail`} path={`${service.path}/:id`}

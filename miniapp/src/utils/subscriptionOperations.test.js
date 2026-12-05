@@ -7,6 +7,8 @@ const storage = value => ({ getItem: () => value })
 
 test('pending retries preserve exact request ids and revisions', () => {
   assert.deepEqual(readSubscriptionOperations(storage(JSON.stringify([payload])), 'key'), [payload])
+  const checks = { kind: 'checks', id: 0, enabled: true, request_id: 'b'.repeat(32) }
+  assert.deepEqual(readSubscriptionOperations(storage(JSON.stringify([checks])), 'key'), [checks])
   assert.deepEqual(readSubscriptionOperations(storage(null), 'key'), [])
 })
 

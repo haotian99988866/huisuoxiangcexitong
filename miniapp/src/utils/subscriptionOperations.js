@@ -1,6 +1,6 @@
 export function readSubscriptionOperations(storage, key) {
   const operations = JSON.parse(storage.getItem(key) || '[]')
-  const kinds = new Set(['venue', 'delivery', 'news', 'staff', 'person'])
+  const kinds = new Set(['venue', 'delivery', 'news', 'checks', 'staff', 'person'])
   if (!Array.isArray(operations) || operations.some(item =>
     !item || !kinds.has(item.kind) || !Number.isSafeInteger(item.id) || item.id < 0 ||
     typeof item.enabled !== 'boolean' || !/^[0-9a-f]{32}$/.test(item.request_id) ||

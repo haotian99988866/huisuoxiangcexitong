@@ -6,6 +6,7 @@ from flask import Blueprint, Response, g, jsonify, request, send_file
 import announcements
 import hotels
 import service_posts
+import check_alerts
 import venue_recommendations
 from movies import (
     DRAMA_CHANNEL_ID,
@@ -346,6 +347,11 @@ def announcement_media(ident, index):
 @media_blueprint.get("/service-media/<int:ident>/<int:index>", endpoint="service_media")
 def service_media(ident, index):
     return _post_media(service_posts, ident, index, "服务")
+
+
+@media_blueprint.get("/check-alert-media/<int:ident>/<int:index>", endpoint="check_alert_media")
+def check_alert_media(ident, index):
+    return _post_media(check_alerts, ident, index, "提醒")
 
 
 def _post_media(storage, ident, index, label):

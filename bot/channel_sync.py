@@ -660,6 +660,15 @@ async def run(mode, directory, news_only=False):
                     logger.exception("Model photo collector stopped; retrying in 30 seconds")
                     await asyncio.sleep(30)
 
+        async def monitor_check_alerts():
+            from check_alert_ingest import worker as check_worker
+            while True:
+                try:
+                    await check_worker(user, bot, directory)
+                except (RuntimeError, OSError, ValueError, sqlite3.Error, pymysql.MySQLError, errors.RPCError):
+                    logger.exception("Check notice worker stopped; retrying in 60 seconds")
+                    await asyncio.sleep(60)
+
         logger.info("READY: news sources=%s -> @haotiancm99988866; news_only=%s",
                     ",".join(name for name, _ in NEWS_SOURCES), news_only)
         async with asyncio.TaskGroup() as tasks:
@@ -674,6 +683,7 @@ async def run(mode, directory, news_only=False):
                 tasks.create_task(monitor_adult())
                 tasks.create_task(monitor_long_albums())
                 tasks.create_task(monitor_model_photos())
+                tasks.create_task(monitor_check_alerts())
             tasks.create_task(worker(user, bot, sources, target, store, directory))
             tasks.create_task(announcement_worker(bot, target, store))
             for source in sources:

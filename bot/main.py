@@ -1617,6 +1617,11 @@ if __name__ == "__main__":
     ensure_announcement_tables()
     news_subscription.ensure_tables()
     news_subscription.start_worker(bot)
+    import check_alerts
+    import check_alert_subscription
+    check_alerts.ensure_tables()
+    check_alert_subscription.ensure_tables()
+    check_alert_subscription.start_worker(bot)
     post_navigation.start_worker(bot)
     channel_text_navigation.start_worker()
     menu_messages.ensure_tables()

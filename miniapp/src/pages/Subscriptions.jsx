@@ -152,7 +152,7 @@ export default function Subscriptions() {
   return <main className="account-page membership-page subscriptions-page">
     <AccountHeader><header className="membership-header"><h1>订阅服务</h1></header></AccountHeader>
     {!hasTelegramBackButton && <Link to="/services">← 服务中心</Link>}
-    <p className="consumption-intro">关注动态，新发布时接收机器人提醒。</p>
+    <p className="consumption-intro">关注动态，新发布时接收机器人提醒；请先在机器人聊天点击“开始”。</p>
     {!authenticated ? <section className="membership-panel">
       <p>{isTenantEntry()
         ? '租户专属入口不管理个人订阅，请从机器人主入口打开。'
@@ -184,13 +184,13 @@ export default function Subscriptions() {
           </EmptyState>}
           {subscriptions.map(item => <div className="subscription-current" key={identity(item)}>
             <div><strong>{item.label}</strong><small>{item.venue_id ? catalog.venues.find(v => v.id === item.venue_id)?.name || '历史档案'
-              : item.kind === 'news' ? '资讯提醒' : item.kind === 'delivery' ? '外送分类提醒' : '会所出勤提醒'}</small></div>
+              : item.kind === 'news' || item.kind === 'checks' ? '资讯提醒' : item.kind === 'delivery' ? '外送分类提醒' : '会所出勤提醒'}</small></div>
             <button disabled={busy || unconfirmed} onClick={() => cancel(item)}>取消订阅</button>
           </div>)}
         </section> : <>
         <section className="membership-panel">
           <div className="subscription-section-heading"><h2>分类动态</h2><span>可多选</span></div>
-          {[['venue', '会所出勤', '每班一次'], ['delivery', '外送动态', '每晚班一次'], ['news', '大事件', '每条新资讯']].map(([kind, title, frequency]) =>
+          {[['venue', '会所出勤', '每班一次'], ['delivery', '外送动态', '每晚班一次'], ['news', '大事件', '每条新资讯'], ['checks', '查车/查护照', '每条新提醒']].map(([kind, title, frequency]) =>
             <div className="subscription-scope-group" key={kind}>
               <div className="subscription-group-heading"><h3>{title}</h3><span>{frequency}</span></div>
               <div className="subscription-scope-grid">{catalog.scopes.filter(item => item.kind === kind).map(choice)}</div>

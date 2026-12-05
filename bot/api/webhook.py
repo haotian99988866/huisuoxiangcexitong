@@ -4,6 +4,7 @@ import pymysql
 from flask import g, jsonify, request
 
 import announcements
+import check_alerts
 import hotels
 import service_posts
 import model_photos
@@ -110,6 +111,24 @@ def _get_service_posts(data):
     return _service_read(data, detail=False)
 
 
+def _check_alerts_read(data, *, detail):
+    if g.tenant is not None:
+        return jsonify({"error": "此租户入口未开放查车提醒"}), 403
+    try:
+        result = check_alerts.detail(data.get("id")) if detail else check_alerts.catalog(data.get("page", 1))
+        if result is None:
+            return jsonify({"error": "提醒不存在或已下架"}), 404
+        response = jsonify(result)
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except pymysql.MySQLError:
+        import api_server
+        api_server.logger.exception("Check notices unavailable")
+        return jsonify({"error": "查车提醒暂不可用，请稍后重试"}), 503
+
+
 def _get_service_post(data):
     return _service_read(data, detail=True)
 
@@ -163,6 +182,8 @@ PUBLIC_READ_HANDLERS = {
     "get_announcement": _get_announcement,
     "get_service_posts": _get_service_posts,
     "get_service_post": _get_service_post,
+    "get_check_alerts": lambda data: _check_alerts_read(data, detail=False),
+    "get_check_alert": lambda data: _check_alerts_read(data, detail=True),
     "get_model_photos": lambda data: _model_photos_read(data, detail=False),
     "get_model_photo": lambda data: _model_photos_read(data, detail=True),
 }
