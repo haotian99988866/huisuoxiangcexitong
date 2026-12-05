@@ -223,7 +223,8 @@ class ShortDramaIngestionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(save.call_args.args[:2], (movies.DRAMA_CHANNEL_ID, 88))
         buttons = self.bot.edit_message.call_args.kwargs["buttons"]
         self.assertEqual([[button.text for button in row] for row in buttons],
-                         [["🤖 进入机器人", "💬 联系昊天"]])
+                         [["🤖 进入机器人", "💬 联系昊天"], ["查车 / 查证件"]])
+        self.assertEqual(buttons[-1][0].type.url, "https://t.me/haotianxp999888666")
         self.assertIsNone(self.store.pending())
         self.user.send_file.assert_awaited_once()
 

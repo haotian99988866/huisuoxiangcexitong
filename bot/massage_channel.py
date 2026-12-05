@@ -455,6 +455,8 @@ def staff_caption(staff_id, code, duty_date=None):
 
 
 def _staff_markup(staff_id, code):
+    from post_navigation import add_check_button
+
     markup = InlineKeyboardMarkup(row_width=2)
     markup.row(
         InlineKeyboardButton(
@@ -470,7 +472,7 @@ def _staff_markup(staff_id, code):
         InlineKeyboardButton("昊天机器人助手", url="https://t.me/haotianzhaopian_bot"),
         InlineKeyboardButton("联系昊天", url="https://t.me/haotian99988866"),
     )
-    return markup
+    return add_check_button(markup)
 
 
 def sync_staff_post(bot, staff_id, code, msg_id):

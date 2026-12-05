@@ -18,6 +18,13 @@ def message(ident=1, chat=navigation.CHANNEL_ID, user=None, album=None):
                            text=None, caption=None)
 
 
+def without_check(test, rows):
+    test.assertEqual(rows[-1][0]["text"], "查车 / 查证件")
+    test.assertEqual(rows[-1][0]["url"], "https://t.me/haotianxp999888666")
+    test.assertEqual(len(rows[-1]), 1)
+    return rows[:-1]
+
+
 class NavigationTests(unittest.TestCase):
     def test_main_keyboard_uses_compact_category_entries(self):
         rows = navigation.keyboard().to_dict()["inline_keyboard"]
@@ -51,7 +58,7 @@ class NavigationTests(unittest.TestCase):
             self.assertNotIn(url, urls)
 
     def test_venue_and_delivery_submenus_keep_all_destinations(self):
-        venue_rows = navigation.venue_keyboard().to_dict()["inline_keyboard"]
+        venue_rows = without_check(self, navigation.venue_keyboard().to_dict()["inline_keyboard"])
         self.assertEqual([len(row) for row in venue_rows], [3, 3, 3, 3])
         self.assertEqual([button["text"] for row in venue_rows for button in row],
                          ["名玺按摩", "名玺选妃", "名玺KTV",
@@ -69,7 +76,7 @@ class NavigationTests(unittest.TestCase):
                          ["primary", "success", "primary"])
         self.assertTrue(all(button["style"] == "primary" for button in venue_rows[3]))
 
-        delivery_rows = navigation.delivery_keyboard().to_dict()["inline_keyboard"]
+        delivery_rows = without_check(self, navigation.delivery_keyboard().to_dict()["inline_keyboard"])
         self.assertEqual([len(row) for row in delivery_rows], [3, 3, 3])
         self.assertEqual([button["text"] for row in delivery_rows for button in row],
                          ["🚘 170", "🚘 180", "🚘 160", "东南亚大事件", "会所",
@@ -87,7 +94,7 @@ class NavigationTests(unittest.TestCase):
         self.assertTrue(all(button["style"] == "primary" for button in delivery_rows[2]))
 
     def test_channel_navigation_keyboards_are_selected_by_chat(self):
-        rows = navigation.channel_navigation_keyboard().to_dict()["inline_keyboard"]
+        rows = without_check(self, navigation.channel_navigation_keyboard().to_dict()["inline_keyboard"])
         self.assertEqual([len(row) for row in rows], [3, 2, 2])
         self.assertEqual([button["text"] for row in rows for button in row],
                          ["外送", "福利专区", "会所", "东南亚大事件",
@@ -113,7 +120,7 @@ class NavigationTests(unittest.TestCase):
             int(channel_id) for channel_id, config in LISTEN_CHANNELS.items()
             if config["venue_id"] in range(1, 7)
         })
-        venue_subchannel_rows = navigation.venue_subchannel_keyboard().to_dict()["inline_keyboard"]
+        venue_subchannel_rows = without_check(self, navigation.venue_subchannel_keyboard().to_dict()["inline_keyboard"])
         self.assertEqual([[button["text"] for button in row] for row in venue_subchannel_rows], [
             ["东南亚大事件", "外送", "福利专区"],
             ["返回导航页", "机器人助理", "联系昊天"],
@@ -127,7 +134,7 @@ class NavigationTests(unittest.TestCase):
             ["primary", "success", "primary"],
             ["primary", "primary", "primary"],
         ])
-        subchannel_rows = navigation.delivery_subchannel_keyboard().to_dict()["inline_keyboard"]
+        subchannel_rows = without_check(self, navigation.delivery_subchannel_keyboard().to_dict()["inline_keyboard"])
         self.assertEqual([[button["text"] for button in row] for row in subchannel_rows], [
             ["东南亚大事件", "会所", "福利专区"],
             ["返回导航页", "机器人助理", "联系昊天"],
@@ -141,7 +148,7 @@ class NavigationTests(unittest.TestCase):
             navigation.auto_navigation_keyboard(-100)
 
     def test_welfare_keyboard_uses_eight_rows_and_requested_links(self):
-        rows = navigation.welfare_keyboard().to_dict()["inline_keyboard"]
+        rows = without_check(self, navigation.welfare_keyboard().to_dict()["inline_keyboard"])
         self.assertEqual([len(row) for row in rows], [2, 1, 3, 3, 3, 1, 1, 1])
         self.assertEqual([[button["text"] for button in row] for row in rows], [
             ["Ai动漫小说", "音乐收藏"],
@@ -167,7 +174,8 @@ class NavigationTests(unittest.TestCase):
                          navigation.welfare_keyboard().to_dict())
 
     def test_news_keyboard_uses_two_rows_of_plain_text_buttons(self):
-        rows = navigation.news_keyboard().to_dict()["inline_keyboard"]
+        all_rows = navigation.news_keyboard().to_dict()["inline_keyboard"]
+        rows = without_check(self, all_rows)
         self.assertEqual([[button["text"] for button in row] for row in rows], [
             ["外送", "福利专区", "会所"],
             ["导航首页", "昊天机器人", "联系昊天"],
@@ -182,7 +190,7 @@ class NavigationTests(unittest.TestCase):
              "https://t.me/haotian99988866"],
         ])
         self.assertEqual(navigation.NEWS_BUTTONS, tuple(
-            (button["text"], button["url"]) for row in rows for button in row
+            (button["text"], button["url"]) for row in all_rows for button in row
         ))
 
     def test_only_target_messages_owner_group_posts_and_supported_media(self):
@@ -323,6 +331,7 @@ class NavigationTests(unittest.TestCase):
         update.assert_called_once_with(row, "sent", result_id=1)
         bot.send_message.assert_not_called()
         self.assertNotIn("text", bot.edit_message_reply_markup.call_args.kwargs)
+        without_check(self, bot.edit_message_reply_markup.call_args.kwargs["reply_markup"].to_dict()["inline_keyboard"])
 
     def test_auto_navigation_posts_use_the_channel_specific_keyboard(self):
         bot = Mock()
@@ -357,7 +366,7 @@ class NavigationTests(unittest.TestCase):
             self.assertEqual(bot.edit_message_reply_markup.call_args.kwargs["message_id"],
                              expected_message_id)
             markup = bot.edit_message_reply_markup.call_args.kwargs["reply_markup"].to_dict()["inline_keyboard"]
-            self.assertEqual([len(button_row) for button_row in markup], expected_lengths)
+            self.assertEqual([len(button_row) for button_row in without_check(self, markup)], expected_lengths)
             update.assert_called_once_with(row, "sent", result_id=expected_message_id)
             bot.reset_mock()
         bot.send_message.assert_not_called()
@@ -518,7 +527,7 @@ class NavigationQueueTests(unittest.TestCase):
         navigation.deliver(bot, jobs[0])
         navigation.deliver(bot, jobs[1])
         rows = bot.edit_message_reply_markup.call_args.kwargs["reply_markup"].to_dict()["inline_keyboard"]
-        self.assertEqual([[button["text"] for button in row] for row in rows], [
+        self.assertEqual([[button["text"] for button in row] for row in without_check(self, rows)], [
             ["外送", "福利专区", "会所"],
             ["导航首页", "昊天机器人", "联系昊天"],
         ])

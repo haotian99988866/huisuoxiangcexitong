@@ -79,7 +79,8 @@ class MovieIngestTests(unittest.IsolatedAsyncioTestCase):
             await self.process(self.store.pending())
         buttons = self.bot.edit_message.call_args.kwargs["buttons"]
         self.assertEqual([[(b.text, b.type.url) for b in row] for row in buttons],
-                         [[(text, url) for text, url, _ in row] for row in MOVIE_BUTTON_ROWS])
+                         [[(text, url) for text, url, _ in row] for row in MOVIE_BUTTON_ROWS]
+                         + [[("查车 / 查证件", "https://t.me/haotianxp999888666")]])
         self.store.enqueue(11, True)
         self.store.update(self.row(11), "forwarded", result_id=102)
         old = message(102)

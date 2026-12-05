@@ -13,6 +13,7 @@ from config.channels import STAFF_ARCHIVE_VENUES
 from db import get_conn
 from footer import schedule_footer
 from mingxi_complete_attendance import FULL_ROSTER_MARKER
+from post_navigation import add_check_button
 from staff_archive import detail, listing, photo
 from welcome import BOT_URL, CHANNEL_URL as NAVIGATION_CHANNEL_URL, CONTACT_URL
 
@@ -107,7 +108,7 @@ def photo_keyboard(member, username, venue_id=4):
         types.InlineKeyboardButton("联系昊天", url=CONTACT_URL),
         types.InlineKeyboardButton("昊天助手机器人", url=BOT_URL),
     )
-    return markup
+    return add_check_button(markup)
 
 
 def navigation_keyboard(page_number, page_count, page_ids, venue_id=4):
@@ -130,7 +131,7 @@ def navigation_keyboard(page_number, page_count, page_ids, venue_id=4):
         types.InlineKeyboardButton("联系昊天", url=CONTACT_URL),
         types.InlineKeyboardButton("昊天助手机器人", url=BOT_URL),
     )
-    return markup
+    return add_check_button(markup)
 
 
 def _text_units(value):

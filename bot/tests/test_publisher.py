@@ -36,6 +36,8 @@ class PublishTests(unittest.TestCase):
         args, kwargs = bot.copy_message.call_args
         self.assertEqual(args[1:], (1, 2))
         self.assertEqual(kwargs["caption"], "《A》第1集\n#电视剧")
+        self.assertEqual(kwargs["reply_markup"].to_dict()["inline_keyboard"][-1][0]["url"],
+                         "https://t.me/haotianxp999888666")
         self.assertEqual(save.call_args.args[1], 500)
 
     def test_handle_video_without_title_asks_admin(self):

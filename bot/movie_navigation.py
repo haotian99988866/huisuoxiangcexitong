@@ -1,7 +1,7 @@
 """Movie-channel navigation buttons shared by new posts and historical updates."""
 from telethon import Button
 
-from post_navigation import DELIVERY_MENU_URL, VENUE_MENU_URL
+from post_navigation import CHECK_ALERT_LABEL, CHECK_ALERT_URL, DELIVERY_MENU_URL, VENUE_MENU_URL
 from welcome import BOT_URL, CONTACT_URL, MOVIES_URL
 
 MOVIE_BUTTON_ROWS = (
@@ -14,6 +14,9 @@ MOVIE_BUTTON_ROWS = (
 )
 
 
-def movie_buttons():
-    return [[Button.url(text, url, style=style) for text, url, style in row]
+def movie_buttons(include_check=False):
+    rows = [[Button.url(text, url, style=style) for text, url, style in row]
             for row in MOVIE_BUTTON_ROWS]
+    if include_check:
+        rows.append([Button.url(CHECK_ALERT_LABEL, CHECK_ALERT_URL, style="primary")])
+    return rows

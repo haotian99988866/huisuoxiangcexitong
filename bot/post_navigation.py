@@ -35,6 +35,9 @@ NO_AUTO_NAVIGATION_CHANNEL_IDS = frozenset(
 CHANNEL_POST_CONTENT_TYPES = tuple(dict.fromkeys(("text", *util.content_type_media)))
 VENUE_MENU_URL = "https://t.me/wnshs01/22455"
 DELIVERY_MENU_URL = "https://t.me/qihaogg01/24437"
+CHECK_ALERT_LABEL = "查车 / 查证件"
+CHECK_ALERT_URL = "https://t.me/haotianxp999888666"
+CHECK_ALERT_ROW = ((CHECK_ALERT_LABEL, CHECK_ALERT_URL, "", "primary"),)
 NEWS_TEXT = "外送 · 福利专区 · 会所 · 导航首页 · 昊天机器人 · 联系昊天"
 NEWS_BUTTON_ROWS = (
     (("外送", DELIVERY_MENU_URL, "", "success"),
@@ -44,7 +47,7 @@ NEWS_BUTTON_ROWS = (
      ("昊天机器人", "https://t.me/haotianzhaopian_bot", "", "success"),
      ("联系昊天", "https://t.me/haotian99988866", "", "primary")),
 )
-NEWS_BUTTONS = tuple((text, url) for row in NEWS_BUTTON_ROWS for text, url, _, _ in row)
+NEWS_BUTTONS = tuple((text, url) for row in (*NEWS_BUTTON_ROWS, CHECK_ALERT_ROW) for text, url, _, _ in row)
 VENUE_MENU_TEXT = "🏨 会所导航\n选择下方入口直达频道"
 DELIVERY_MENU_TEXT = "🛵 外送导航\n选择下方入口"
 VENUE_BUTTON_ROWS = (
@@ -131,42 +134,48 @@ def _keyboard(rows, row_width=2):
     return markup
 
 
-def keyboard():
-    return _keyboard(BUTTON_ROWS, row_width=3)
+def add_check_button(markup):
+    markup.row(_button(*CHECK_ALERT_ROW[0]))
+    return markup
+
+
+def keyboard(include_check=False):
+    markup = _keyboard(BUTTON_ROWS, row_width=3)
+    return add_check_button(markup) if include_check else markup
 
 
 def news_keyboard():
     markup = types.InlineKeyboardMarkup(row_width=3)
     for row in NEWS_BUTTON_ROWS:
         markup.row(*(_button(text, url, icon, style) for text, url, icon, style in row))
-    return markup
+    return add_check_button(markup)
 
 
 def venue_keyboard():
-    return _keyboard(VENUE_BUTTON_ROWS)
+    return add_check_button(_keyboard(VENUE_BUTTON_ROWS))
 
 
 def venue_subchannel_keyboard():
-    return _keyboard(VENUE_SUBCHANNEL_BUTTON_ROWS, row_width=3)
+    return add_check_button(_keyboard(VENUE_SUBCHANNEL_BUTTON_ROWS, row_width=3))
 
 
 def delivery_keyboard():
-    return _keyboard(DELIVERY_BUTTON_ROWS)
+    return add_check_button(_keyboard(DELIVERY_BUTTON_ROWS))
 
 
 def delivery_subchannel_keyboard():
-    return _keyboard(DELIVERY_BUTTON_ROWS[1:], row_width=3)
+    return add_check_button(_keyboard(DELIVERY_BUTTON_ROWS[1:], row_width=3))
 
 
 def channel_navigation_keyboard():
-    return _keyboard(CHANNEL_NAVIGATION_BUTTON_ROWS, row_width=3)
+    return add_check_button(_keyboard(CHANNEL_NAVIGATION_BUTTON_ROWS, row_width=3))
 
 
 def welfare_keyboard():
     markup = types.InlineKeyboardMarkup(row_width=3)
     for row in WELFARE_BUTTON_ROWS:
         markup.row(*(types.InlineKeyboardButton(text, url=url) for text, url in row))
-    return markup
+    return add_check_button(markup)
 
 
 def auto_navigation_keyboard(chat_id):
@@ -434,7 +443,7 @@ def deliver(bot, row):
     if auto_navigation_channel:
         markup = auto_navigation_keyboard(row["chat_id"])
     else:
-        markup = news_keyboard() if news else keyboard()
+        markup = news_keyboard() if news else keyboard(include_check=row["chat_id"] == CHANNEL_ID)
     options = {}
     if row["chat_id"] == GROUP_ID or companion:
         options["reply_parameters"] = types.ReplyParameters(

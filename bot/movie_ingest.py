@@ -458,10 +458,12 @@ async def process_job(user, bot, source, target, store, job, other_stores=()):
                 raise ValueError("Owned video unavailable or no longer eligible; channel copy retained")
             if index == 0 and not getattr(message, "fwd_from", None):
                 try:
+                    from post_navigation import CHECK_ALERT_LABEL, CHECK_ALERT_URL
                     buttons = ([[
                         Button.url("🤖 进入机器人", BOT_URL),
                         Button.url("💬 联系昊天", CONTACT_URL),
-                    ]] if store.source.short_drama else movie_buttons())
+                    ], [Button.url(CHECK_ALERT_LABEL, CHECK_ALERT_URL, style="primary")]]
+                        if store.source.short_drama else movie_buttons(include_check=True))
                     await bot.edit_message(target_peer, message.id, buttons=buttons)
                 except errors.MessageNotModifiedError:
                     pass

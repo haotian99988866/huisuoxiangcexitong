@@ -8,6 +8,7 @@ from datetime import datetime
 from telebot import types
 
 from movies import MOVIE_CHANNEL_ID, TAG_PATTERN, save_movie
+from post_navigation import add_check_button
 from welcome import BOT_URL, CONTACT_URL
 
 PUBLISH_INTERVAL = 3.5  # 频道每分钟只允许发约 20 条
@@ -81,7 +82,7 @@ def channel_keyboard():
         types.InlineKeyboardButton("🤖 进入机器人", url=BOT_URL),
         types.InlineKeyboardButton("💬 联系昊天", url=CONTACT_URL),
     )
-    return keyboard
+    return add_check_button(keyboard)
 
 
 def video_media(message):

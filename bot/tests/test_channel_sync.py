@@ -730,6 +730,7 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([[button.text for button in row] for row in buttons], [
             ["外送", "福利专区", "会所"],
             ["导航首页", "昊天机器人", "联系昊天"],
+            ["查车 / 查证件"],
         ])
         self.assertEqual(self.status(), "sent")
         self.assertEqual(list(self.directory.glob("media-*")), [])

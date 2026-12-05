@@ -82,12 +82,14 @@ class DalangChannelTests(unittest.TestCase):
         self.assertIn("价格待确认 · 时长待确认", pages[0])
         keyboard = channel.navigation_keyboard(1, 2, {1: 20045, 2: 20046}).to_dict()
         self.assertEqual(keyboard["inline_keyboard"][0][0]["url"], "https://t.me/dlts02/20046")
-        self.assertEqual([len(row) for row in keyboard["inline_keyboard"]], [1, 2, 2])
+        self.assertEqual([len(row) for row in keyboard["inline_keyboard"]], [1, 2, 2, 1])
+        self.assertEqual(keyboard["inline_keyboard"][-1][0]["url"], "https://t.me/haotianxp999888666")
         self.assertIn("价格：待确认\n时长：待确认", channel.caption(member(1, price=None)))
 
     def test_four_buttons_use_stable_staff_identity(self):
         keyboard = channel.photo_keyboard(member(88), "example_bot").to_dict()
-        self.assertEqual([len(row) for row in keyboard["inline_keyboard"]], [2, 2])
+        self.assertEqual([len(row) for row in keyboard["inline_keyboard"]], [2, 2, 1])
+        self.assertEqual(keyboard["inline_keyboard"][-1][0]["url"], "https://t.me/haotianxp999888666")
         self.assertTrue(keyboard["inline_keyboard"][0][0]["url"].endswith("staff_4_88"))
 
     def test_each_venue_uses_its_own_channel_and_archive_context(self):

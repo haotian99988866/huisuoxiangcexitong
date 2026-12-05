@@ -91,11 +91,12 @@ class FooterAttendanceTests(unittest.TestCase):
         for channel_id in channels:
             with self.subTest(channel_id=channel_id):
                 rows = footer.footer_keyboard(channel_id).to_dict()["inline_keyboard"]
-                self.assertEqual([len(row) for row in rows], [3, 3])
+                self.assertEqual([len(row) for row in rows], [3, 3, 1])
                 self.assertEqual(
                     [button["text"] for row in rows for button in row],
-                    ["东南亚大事件", "外送", "福利专区", "返回导航页", "机器人助理", "联系昊天"],
+                    ["东南亚大事件", "外送", "福利专区", "返回导航页", "机器人助理", "联系昊天", "查车 / 查证件"],
                 )
+                self.assertEqual(rows[-1][0]["url"], post_navigation.CHECK_ALERT_URL)
                 self.assertNotIn(
                     footer.MINIAPP_URL,
                     [button["url"] for row in rows for button in row],
@@ -108,7 +109,9 @@ class FooterAttendanceTests(unittest.TestCase):
                 self.assertEqual([[button["text"] for button in row] for row in rows], [
                     ["东南亚大事件", "会所", "福利专区"],
                     ["返回导航页", "机器人助理", "联系昊天"],
+                    ["查车 / 查证件"],
                 ])
+                self.assertEqual(rows[-1][0]["url"], post_navigation.CHECK_ALERT_URL)
                 self.assertEqual(rows[0][1]["url"], post_navigation.VENUE_MENU_URL)
                 self.assertEqual([button["style"] for button in rows[0]],
                                  ["primary", "success", "primary"])

@@ -20,7 +20,7 @@ from db import get_conn
 from movie_navigation import MOVIE_BUTTON_ROWS, movie_buttons
 from movie_ingest import SOURCES, store_path
 from movies import MOVIE_CHANNEL_ID, MOVIE_CHANNEL_USERNAME
-from post_navigation import BUTTON_ROWS
+from post_navigation import BUTTON_ROWS, CHECK_ALERT_LABEL, CHECK_ALERT_URL
 from welcome import BOT_URL, CONTACT_URL
 
 logger = logging.getLogger(__name__)
@@ -72,17 +72,24 @@ def _recognized(markup):
     layout = _layout(markup)
     old = ((("🤖 进入机器人", BOT_URL), ("💬 联系昊天", CONTACT_URL)),)
     screenshot = tuple(tuple((text, url) for text, url, _, _ in row) for row in BUTTON_ROWS[1:])
-    return layout in ((), old, screenshot, _desired_markup())
+    return layout in ((), old, screenshot, _desired_markup(),
+                      _desired_markup() + (((CHECK_ALERT_LABEL, CHECK_ALERT_URL),),))
 
 
 def _styles_match(markup):
-    if _layout(markup) != _desired_markup():
+    layout = _layout(markup)
+    desired = _desired_markup()
+    if layout not in (desired, desired + (((CHECK_ALERT_LABEL, CHECK_ALERT_URL),),)):
         return False
     for row, expected_row in zip(markup.rows, MOVIE_BUTTON_ROWS):
         for button, (_, _, color) in zip(row.buttons, expected_row):
             style = getattr(button, "style", None)
             if not style or not getattr(style, f"bg_{color}", False):
                 return False
+    if len(markup.rows) > len(MOVIE_BUTTON_ROWS):
+        style = getattr(markup.rows[-1].buttons[0], "style", None)
+        if not style or not getattr(style, "bg_primary", False):
+            return False
     return True
 
 
@@ -165,6 +172,8 @@ async def _process(client, cur, conn, jobs):
             _update(cur, conn, message_id, "skipped", "Existing custom buttons require manual review")
         elif _styles_match(message.reply_markup):
             _update(cur, conn, message_id, "done")
+        elif _layout(message.reply_markup) == _desired_markup() + (((CHECK_ALERT_LABEL, CHECK_ALERT_URL),),):
+            _update(cur, conn, message_id, "skipped", "New navigation style requires manual review")
         else:
             cur.execute("UPDATE movie_navigation_jobs SET status='applying',error=NULL WHERE message_id=%s",
                         (message_id,))

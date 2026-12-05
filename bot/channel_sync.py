@@ -412,10 +412,10 @@ async def deliver(user, bot, source, target, store, job, directory):
             options = {"reply_to": result_ids[0]} if paths and not separate_album_text else {}
             if separate_album_text:
                 from telethon import Button
-                from post_navigation import NEWS_BUTTON_ROWS
+                from post_navigation import CHECK_ALERT_ROW, NEWS_BUTTON_ROWS
                 options["buttons"] = [
                     [Button.url(label, url) for label, url, _, _ in row]
-                    for row in NEWS_BUTTON_ROWS
+                    for row in (*NEWS_BUTTON_ROWS, CHECK_ALERT_ROW)
                 ]
             sent = await bot.send_message(target, text, parse_mode=None, link_preview=False, **options)
             result_ids.append(sent.id)
