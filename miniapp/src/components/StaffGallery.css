@@ -288,10 +288,12 @@
 .mingxi-photo-gallery > .staff-meta { margin: 0 0 12px; font-size: 11px; }
 .staff-gallery.mingxi-photo-gallery { padding: 0; border: 0; border-radius: 0; background: transparent; }
 .mingxi-photo-gallery .staff-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 12px; }
+.mingxi-photo-gallery.delivery-photo-gallery .staff-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 8px; }
+.mingxi-photo-gallery.delivery-photo-gallery .staff-card-info strong { font-size: 12px; }
 .mingxi-photo-gallery.mingxi-duty-grid .staff-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 8px; }
-.mingxi-photo-gallery.mingxi-album-grid .staff-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 10px; }
+.mingxi-photo-gallery.mingxi-album-grid .staff-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 8px; }
 .mingxi-photo-gallery.mingxi-album-grid .staff-cover { aspect-ratio: 3 / 3.35; border-radius: 12px; }
-.mingxi-photo-gallery.mingxi-album-grid .staff-card-info strong { font-size: 13px; line-height: 1.35; }
+.mingxi-photo-gallery.mingxi-album-grid .staff-card-info strong { font-size: 12px; line-height: 1.35; }
 .mingxi-photo-gallery.mingxi-album-grid .mingxi-staff-price { font-size: 12px; }
 .mingxi-photo-gallery .staff-card { border: 0; border-radius: 0; background: transparent; }
 .mingxi-photo-gallery .staff-cover { aspect-ratio: 3 / 4; border-radius: 14px; }

@@ -83,7 +83,7 @@ export default function DeliveryArchive({ venue, photoFirst = false, attendanceO
   const attendanceNotice = data && deliveryAttendanceNotice({
     photoFirst, attendanceOnly, visibleCount: people.length, shift: data.shift,
   })
-  return <section className={`staff-gallery${photoFirst ? ' mingxi-photo-gallery' : ''}`} aria-label={photoFirst ? attendanceOnly ? '外送出勤照片' : '外送人员相册' : '外送人员档案'}>
+  return <section className={`staff-gallery${photoFirst ? ' mingxi-photo-gallery delivery-photo-gallery' : ''}`} aria-label={photoFirst ? attendanceOnly ? '外送出勤照片' : '外送人员相册' : '外送人员档案'}>
     <div className="staff-heading">
       <h2>{photoFirst ? <>{attendanceOnly ? data?.shift || venue.current_shift || '晚班' : '相册'}
         {data && <span className="mingxi-personnel-count"> · {people.length}位</span>}</> : '人员档案'}</h2>
@@ -91,7 +91,7 @@ export default function DeliveryArchive({ venue, photoFirst = false, attendanceO
       <button type="button" onClick={() => setAttempt(value => value + 1)}>刷新</button>
     </div>
     {error && <p role="alert" className="membership-error">{error}</p>}
-    {!data && !error && <PhotoSkeleton count={4} label="正在读取人员档案…" />}
+    {!data && !error && <PhotoSkeleton count={photoFirst ? 6 : 4} columns={photoFirst ? 3 : 2} label="正在读取人员档案…" />}
     {data && <>
       {!photoFirst && <>
       <p className="staff-meta">全部人员 · {data.people.length} 份档案 · {data.shift_date} {data.shift}。
