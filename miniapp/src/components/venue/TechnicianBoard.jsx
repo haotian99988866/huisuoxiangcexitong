@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import ModuleIcon from '../ModuleIcon'
 import CopyBooking from '../CopyBooking'
+import MusicDialog from '../MusicDialog'
 import LazyMedia from '../media/LazyMedia'
 import NoticeCard from '../media/NoticeCard'
 import { contactName } from '../../utils/tenant'
 import { mediaUrl, tenantHeaders } from '../../utils/tenant'
 import { API_BASE_URL } from '../../utils/twa'
 import { massageRosterMembers, massageRosterPhoto, massageRosterServices } from '../../utils/massageRoster'
+import '../StaffGallery.css'
 import {
   attendanceHeadingRowStyle,
   attendanceInlineHeadingStyle,
@@ -53,6 +55,13 @@ export default function TechnicianBoard({
   const [archiveMembers, setArchiveMembers] = useState([])
   const [archiveError, setArchiveError] = useState('')
   const [archiveAttempt, setArchiveAttempt] = useState(0)
+  const [archiveLoading, setArchiveLoading] = useState(false)
+  const [massageDetail, setMassageDetail] = useState(null)
+  const [massageDetailError, setMassageDetailError] = useState('')
+  const [massageDetailLoading, setMassageDetailLoading] = useState(false)
+  const [massageDetailAttempt, setMassageDetailAttempt] = useState(0)
+  const [massagePhotoIndex, setMassagePhotoIndex] = useState(0)
+  const massageTouchStart = useRef(null)
   const isMassage = Number(selectedVenue.id) === 1
   useEffect(() => {
     if (!isMassage) return undefined
@@ -63,6 +72,7 @@ export default function TechnicianBoard({
       controller.abort()
     }, 15000)
     setArchiveError('')
+    setArchiveLoading(true)
     fetch(`${API_BASE_URL}/webhook`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...tenantHeaders() },
@@ -78,20 +88,56 @@ export default function TechnicianBoard({
       if (error.name === 'AbortError' && !timedOut) return
       console.error('[Massage roster archives]', error)
       setArchiveError('档案照片暂时无法读取，请重试。')
-    }).finally(() => clearTimeout(timeout))
+    }).finally(() => {
+      clearTimeout(timeout)
+      if (!controller.signal.aborted || timedOut) setArchiveLoading(false)
+    })
     return () => {
       clearTimeout(timeout)
       controller.abort()
     }
   }, [isMassage, archiveAttempt])
   const membersByCode = useMemo(() => massageRosterMembers(archiveMembers), [archiveMembers])
+  const selectedMassageMember = isMassage ? membersByCode.get(String(selectedTechnicianCode)) : null
+  useEffect(() => {
+    setMassageDetail(null)
+    setMassageDetailError('')
+    setMassageDetailLoading(false)
+    setMassagePhotoIndex(0)
+    if (!selectedTechnicianCode || !selectedMassageMember?.id) return undefined
+    const controller = new AbortController()
+    let active = true
+    let timedOut = false
+    const timeout = setTimeout(() => { timedOut = true; controller.abort() }, 15000)
+    setMassageDetailLoading(true)
+    fetch(`${API_BASE_URL}/webhook`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...tenantHeaders() },
+      body: JSON.stringify({ action: 'get_staff_detail', staff_id: selectedMassageMember.id }),
+      cache: 'no-store', signal: controller.signal,
+    }).then(async response => {
+      const result = await response.json()
+      if (!response.ok) throw new Error(result.error || '人员相册读取失败')
+      if (!Array.isArray(result.photos)) throw new Error('人员相册数据格式无效')
+      if (active && !controller.signal.aborted) setMassageDetail({ ...result, memberId: selectedMassageMember.id })
+    }).catch(error => {
+      if (!active || (error.name === 'AbortError' && !timedOut)) return
+      console.error('[Massage roster detail]', error)
+      setMassageDetailError(timedOut ? '相册读取超时，请重试。' : '相册暂时无法读取，请重试。')
+    }).finally(() => {
+      clearTimeout(timeout)
+      if (active) setMassageDetailLoading(false)
+    })
+    return () => { active = false; clearTimeout(timeout); controller.abort() }
+  }, [selectedTechnicianCode, selectedMassageMember?.id, massageDetailAttempt])
   const photoFor = code => isMassage
     ? massageRosterPhoto(code, membersByCode)
     : (selectedVenue.technician_photos?.[code]?.length
       ? { id: selectedVenue.technician_photos[code][0], kind: 'photos', count: selectedVenue.technician_photos[code].length }
       : null)
   const openTechnician = code => setSelectedTechnicianCode(code)
-  const selectedMassagePhoto = isMassage && selectedTechnicianCode ? photoFor(selectedTechnicianCode) : null
+  const selectedMassagePhoto = massageDetail && massageDetail.memberId === selectedMassageMember?.id
+    ? massageDetail.photos[massagePhotoIndex] : null
   const selectedMassageServices = isMassage && selectedTechnicianCode
     ? massageRosterServices(selectedTechnicianCode, selectedVenue.service_items || [])
     : []
@@ -419,7 +465,74 @@ export default function TechnicianBoard({
         </div>
       )}
 
-      {selectedTechnicianCode && selectedVenue && (
+      {selectedTechnicianCode && isMassage && <MusicDialog
+        title={`技师 ${selectedTechnicianCode}`}
+        className="staff-sheet mingxi-photo-sheet"
+        scrollBody
+        onClose={() => setSelectedTechnicianCode('')}
+        footer={<CopyBooking url={contactManagerUrl} />}
+      >
+        <div className="staff-detail-media">
+          {(archiveLoading || massageDetailLoading) && <p role="status">正在读取公开相册…</p>}
+          {(archiveError || massageDetailError) && <div role="alert" className="membership-error">
+            {archiveError || massageDetailError}
+            <button type="button" onClick={() => archiveError
+              ? setArchiveAttempt(value => value + 1)
+              : setMassageDetailAttempt(value => value + 1)}>重试</button>
+          </div>}
+          {!archiveLoading && !massageDetailLoading && !archiveError && !massageDetailError && !selectedMassagePhoto
+            && <p className="staff-meta">暂无公开档案照片</p>}
+          {selectedMassagePhoto && !massageDetailLoading && <div className="mingxi-detail-hero"
+            onTouchStart={event => {
+              massageTouchStart.current = selectedMassagePhoto.media_type === 'video' ? null : event.touches[0]?.clientX ?? null
+            }}
+            onTouchEnd={event => {
+              const start = massageTouchStart.current
+              massageTouchStart.current = null
+              if (start === null) return
+              const delta = (event.changedTouches[0]?.clientX ?? start) - start
+              if (Math.abs(delta) > 60) setMassagePhotoIndex(index =>
+                Math.max(0, Math.min(massageDetail.photos.length - 1, index + (delta < 0 ? 1 : -1))))
+            }}
+            onTouchCancel={() => { massageTouchStart.current = null }}>
+            {selectedMassagePhoto.media_type === 'video'
+              ? <video className="staff-detail-photo" controls playsInline preload="metadata"
+                src={mediaUrl(`${API_BASE_URL}/staff-photos/${selectedMassagePhoto.id}/image`)} />
+              : <LazyMedia className="staff-detail-photo"
+                src={mediaUrl(`${API_BASE_URL}/staff-photos/${selectedMassagePhoto.id}/image`)}
+                alt={`工号 ${selectedTechnicianCode} 的第 ${massagePhotoIndex + 1} 张照片`} />}
+            {massageDetail.photos.length > 1 && <span className="mingxi-detail-count">
+              {massagePhotoIndex + 1}/{massageDetail.photos.length}
+            </span>}
+          </div>}
+          {selectedMassagePhoto && massageDetail.photos.length > 1 && <div className="staff-pages">
+            <button type="button" disabled={massagePhotoIndex === 0} onClick={() => setMassagePhotoIndex(index => index - 1)}>上一张</button>
+            <span>{massagePhotoIndex + 1} / {massageDetail.photos.length}</span>
+            <button type="button" disabled={massagePhotoIndex + 1 === massageDetail.photos.length}
+              onClick={() => setMassagePhotoIndex(index => index + 1)}>下一张</button>
+          </div>}
+        </div>
+        <div className="staff-detail-summary">
+          <p className="staff-detail-duty">{technicianList.some(code => String(code) === String(selectedTechnicianCode))
+            ? dutyLabel : '未确认本班出勤'}</p>
+          <p className="staff-meta">发布不代表实时在岗，实际请联系核实。</p>
+        </div>
+        <h3 style={{ margin: '0 0 8px', fontSize: '15px' }}>可服务项目</h3>
+        <p className="staff-meta">根据出勤日期关联的项目展示，具体服务请联系确认。</p>
+        {selectedMassageServices.length > 0 ? <div style={{ display: 'grid', gap: '8px' }}>
+          {selectedMassageServices.map(item => <div key={item.id} className="home-service-card">
+            <div className="home-service-card-heading">
+              <div className="home-service-card-name">{item.name}</div>
+              <div className="home-service-card-price">
+                {item.price != null && item.price !== '' ? `$${Number(item.price).toFixed(2)}` : '价格待确认'}
+              </div>
+            </div>
+            {item.description && <div className="home-service-card-description">{item.description}</div>}
+            <div className="home-service-card-duration"><ModuleIcon name="clock" /> {item.duration || '时长待确认'}</div>
+          </div>)}
+        </div> : <p className="staff-meta">暂无已关联的服务项目，请联系确认。</p>}
+      </MusicDialog>}
+      {selectedTechnicianCode && selectedVenue && !isMassage && (
         <div
           role="presentation"
           onClick={() => setSelectedTechnicianCode('')}
@@ -480,40 +593,6 @@ export default function TechnicianBoard({
               </button>
             </div>
 
-            {isMassage ? (
-              <>
-                {selectedMassagePhoto && (
-                  <img
-                    src={mediaUrl(`${API_BASE_URL}/staff-photos/${selectedMassagePhoto.id}/image`)}
-                    alt={`工号 ${selectedTechnicianCode} 的照片`}
-                    style={{ display: 'block', maxWidth: '100%', maxHeight: '240px', margin: '0 auto 18px', borderRadius: '12px', objectFit: 'contain' }}
-                  />
-                )}
-                <h3 style={{ margin: '0 0 8px', fontSize: '15px', color: 'var(--ink-text)' }}>可服务项目</h3>
-                <p style={{ margin: '0 0 12px', fontSize: '12px', color: 'var(--ink-muted)' }}>
-                  根据出勤日期关联的项目展示，具体服务请联系确认。
-                </p>
-                {selectedMassageServices.length > 0 ? (
-                  <div style={{ display: 'grid', gap: '8px' }}>
-                    {selectedMassageServices.map(item => (
-                      <div key={item.id} className="home-service-card">
-                        <div className="home-service-card-heading">
-                          <div className="home-service-card-name">{item.name}</div>
-                          <div className="home-service-card-price">
-                            {item.price != null && item.price !== '' ? `$${Number(item.price).toFixed(2)}` : '价格待确认'}
-                          </div>
-                        </div>
-                        {item.description && <div className="home-service-card-description">{item.description}</div>}
-                        <div className="home-service-card-duration">
-                          <ModuleIcon name="clock" /> {item.duration || '时长待确认'}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                ) : <p style={{ color: 'var(--ink-muted)', fontSize: '14px' }}>暂无已关联的服务项目，请联系确认。</p>}
-                <CopyBooking url={contactManagerUrl} />
-              </>
-            ) : (
             <>
             {technicianPhotos.length > 0 ? (
               <div style={{
@@ -715,7 +794,6 @@ export default function TechnicianBoard({
 
             <CopyBooking url={contactManagerUrl} />
             </>
-            )}
           </section>
         </div>
       )}

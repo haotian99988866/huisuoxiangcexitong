@@ -127,6 +127,11 @@
   min-width: 0;
   box-sizing: border-box;
 }
+.venue-other-toolbar.club-personnel-toolbar {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) auto;
+  gap: 6px !important;
+}
 .venue-other-toolbar .venue-board-filter-slot:empty {
   display: none;
 }
@@ -154,15 +159,6 @@
 .delivery-category-buttons button {
   padding-inline: 4px;
   white-space: nowrap;
-}
-.club-personnel-toolbar {
-  flex-wrap: wrap !important;
-}
-.club-personnel-toolbar .club-service-buttons {
-  flex: 1 1 150px;
-}
-.club-personnel-toolbar .mingxi-personnel-tabs {
-  flex: 1 1 124px;
 }
 .mingxi-personnel-toolbar .mingxi-destination-dropdown {
   width: 100%;
@@ -198,6 +194,10 @@
   display: none;
 }
 .venue-subscriptions-slot .mingxi-subscribed-open {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
   width: 100%;
   min-height: 48px !important;
   padding-inline: 8px;
@@ -227,7 +227,8 @@
   line-height: 1;
   transform: translateY(-1px);
 }
-.mingxi-personnel-toolbar .mingxi-personnel-tabs button {
+.mingxi-personnel-toolbar .mingxi-personnel-tabs button,
+.club-personnel-toolbar .mingxi-personnel-tabs button {
   padding-inline: 5px;
   font-size: var(--mingxi-control-font-size);
   font-weight: 500;
@@ -667,7 +668,8 @@
   color: var(--ink-accent);
 }
 @media (max-width: 360px) {
-  .mingxi-personnel-toolbar {
+  .mingxi-personnel-toolbar,
+  .venue-other-toolbar.club-personnel-toolbar {
     grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) auto;
     gap: 4px !important;
   }
@@ -681,6 +683,11 @@
   }
   .venue-subscriptions-slot .mingxi-subscribed-open {
     padding-inline: 5px;
+  }
+  .club-personnel-toolbar .club-service-buttons button,
+  .club-personnel-toolbar .mingxi-personnel-tabs button {
+    padding-inline: 2px;
+    font-size: 10px;
   }
   .venue-other-toolbar .mingxi-personnel-tabs {
     flex-basis: 124px;
@@ -744,20 +751,38 @@
   font-size: 18px;
 }
 .mingxi-subscription-details {
-  display: grid;
-  gap: 10px;
   margin: 4px 0 14px;
   padding: 12px;
   border: 1px solid var(--ink-line);
   border-radius: 14px;
   background: var(--ink-wash, #f6f1e8);
 }
-.mingxi-subscription-details > div {
+.mingxi-subscription-details > summary {
   display: flex;
-  align-items: baseline;
+  min-height: 44px;
+  align-items: center;
   justify-content: space-between;
   gap: 10px;
+  cursor: pointer;
+  list-style: none;
 }
+.mingxi-subscription-details > summary::-webkit-details-marker { display: none; }
+.mingxi-subscription-details > summary::after { content: '⌄'; color: var(--ink-accent); font-size: 18px; }
+.mingxi-subscription-details[open] > summary::after { content: '⌃'; }
+.mingxi-subscription-details > summary:focus-visible { outline: 2px solid var(--ink-accent); outline-offset: 2px; }
+.mingxi-subscription-details > summary span { text-align: right; }
+.mingxi-subscription-details[open] > * + * { margin-top: 10px; }
+.mingxi-subscription-details > button {
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 14px;
+  border: 1px solid var(--ink-line);
+  border-radius: 12px;
+  background: var(--ink-reading);
+  color: var(--ink-text);
+  font: inherit;
+}
+.mingxi-subscription-details > button:disabled { opacity: .5; }
 .mingxi-subscription-details strong {
   color: var(--ink-text);
   font-size: 14px;
@@ -1028,7 +1053,9 @@
 .mingxi-photo-sheet .staff-detail-media { order: -1; }
 .mingxi-photo-sheet .staff-detail-photo { max-height: 58dvh; width: 100%; touch-action: pan-y; }
 .mingxi-photo-sheet .mingxi-detail-hero .staff-detail-photo { max-height: none; }
-.mingxi-photo-sheet .staff-pages { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
-.mingxi-photo-sheet .staff-pages button { min-height: 44px; border: 1px solid var(--ink-line); border-radius: 10px; padding: 8px 12px; background: var(--ink-reading); color: var(--ink-text); font: inherit; font-size: 12px; }
-.mingxi-photo-sheet .staff-pages span { font-size: 12px; color: var(--ink-muted); }
-.mingxi-photo-sheet .staff-pages button:disabled { opacity: .45; }
+.staff-sheet .staff-pages { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 10px 0 12px; }
+.staff-sheet .staff-pages button { min-height: 44px; border: 1px solid var(--ink-line); border-radius: 10px; padding: 8px 12px; background: var(--ink-reading); color: var(--ink-text); font: inherit; font-size: 12px; }
+.staff-sheet .staff-pages span { font-size: 12px; color: var(--ink-muted); }
+.staff-sheet .staff-pages button:disabled { opacity: .45; }
+.staff-sheet .staff-detail-duty { margin: 12px 0 4px; color: var(--ink-accent); font-size: 14px; font-weight: 650; }
+.staff-sheet .staff-detail-summary .staff-meta { margin: 4px 0 12px; }

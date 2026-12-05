@@ -9,6 +9,7 @@ import { bookingUrl } from '../utils/booking'
 import { useAnalyticsScreen } from '../utils/analytics'
 import { money } from '../utils/commerce'
 import useCustomerSubscriptions from '../utils/useCustomerSubscriptions'
+import { LoadMore } from './ContinuousList'
 import {
   SubscriptionControl, SubscriptionDetails, SubscriptionFeedback, SubscribedManager,
 } from './CustomerDutyControls'
@@ -499,13 +500,19 @@ export default function StaffGallery({ venue, admin = false, onSelect, search = 
             onClick={() => setReplacement(member)}>此工号已换人</button>}
         </article>})}
       </div>
-      {visibleMembers.length > visibleCount && <button
+      {admin && visibleMembers.length > visibleCount && <button
         type="button"
         className="staff-load-more"
         onClick={() => setVisibleCount(count => count + 24)}
       >
         继续显示更多（已显示 {visibleCount}/{visibleMembers.length}）
       </button>}
+      {!admin && visibleMembers.length > 0 && <LoadMore
+        hasMore={visibleMembers.length > visibleCount}
+        disabled={Boolean(selected)}
+        progress={visibleCount}
+        onLoad={() => setVisibleCount(count => count + 24)}
+      />}
       {unarchivedCodes.length > 0 && <p className="staff-meta">工号 {unarchivedCodes.join('、')} 尚未建立可展示档案。</p>}
     </>}
     {selected && <MusicDialog className={`${admin ? 'account-sheet staff-sheet staff-admin-detail' : ordinaryMassage ? 'staff-sheet' : 'account-sheet staff-sheet'}${photoFirst ? ' mingxi-photo-sheet' : ''}`}
@@ -522,33 +529,8 @@ export default function StaffGallery({ venue, admin = false, onSelect, search = 
         <button type="button" disabled={busy || !changed || description.length > 2000}
           onClick={saveDescription}>{busy ? '处理中…' : '确认并提交'}</button>
       </div> : <div className={`staff-customer-actions${clubStyle && photoFirst ? ' mingxi-detail-actions' : ''}`}>
-        {clubStyle && photoFirst && selected.price_options?.length > 0 && (
-          <div className="mingxi-detail-prices" aria-label="牌价">
-            {selected.price_options.map(option =>
-              <p key={`${option.board}-${option.minutes}-${option.label}`}>
-                {option.minutes}分钟 · {option.label} ${displayMingxiPrice(option.price_usd)}
-              </p>)}
-          </div>
-        )}
-        {clubStyle && photoFirst && !(selected.price_options?.length > 0) && (
-          <div className="mingxi-detail-prices" aria-label="价格">
-            <p>{selected.price_usd == null
-              ? '价格待确认'
-              : `$${displayMingxiPrice(selected.price_usd)} · ${selected.price_detail || '价格待确认'}`}</p>
-          </div>
-        )}
         {!(clubStyle && photoFirst && attendanceOnly) && <SubscriptionFeedback subscription={subscription} />}
         <div className="staff-customer-buttons">
-          {!(clubStyle && photoFirst && attendanceOnly) && (
-            <SubscriptionControl
-              compact={clubStyle && photoFirst}
-              id={selected.id}
-              code={selected.code}
-              onDuty={Boolean(selected.duty_label)}
-              subscription={subscription}
-              duration={subscriptionDuration}
-            />
-          )}
           {(!ordinaryMassage || customerDuty?.published_at || (!customerDuty && selected.duty_label)) &&
             <CopyBooking
               compact={clubStyle && photoFirst}
@@ -566,9 +548,6 @@ export default function StaffGallery({ venue, admin = false, onSelect, search = 
               links: photo ? [new URL(mediaUrl(`${API_BASE_URL}/staff-photos/${photo.id}/image`), window.location.origin).href] : [],
             })} />}
         </div>
-        {!(clubStyle && photoFirst) && !photoFirst && <p className="staff-meta">{subscription.authenticated
-          ? '持续订阅，白班、晚班每班提醒一次，可随时取消。请先在机器人聊天中点击开始。'
-          : '请从 Telegram 主入口打开，才能订阅。'}只提醒订阅后的新发布，不补发历史；出勤发布不代表实时在岗。</p>}
       </div>}>
       <div className="staff-detail-media">
       {detailLoading && (clubStyle && photoFirst
@@ -579,14 +558,15 @@ export default function StaffGallery({ venue, admin = false, onSelect, search = 
       {photo && !detailLoading && <>
         {clubStyle && photoFirst ? (
           <div className="mingxi-detail-hero"
-            onTouchStart={event => { touchStart.current = event.touches[0]?.clientX ?? null }}
+            onTouchStart={event => { touchStart.current = photo.media_type === 'video' ? null : event.touches[0]?.clientX ?? null }}
             onTouchEnd={event => {
               const start = touchStart.current
               touchStart.current = null
               if (start === null || !detail?.photos.length) return
               const delta = (event.changedTouches[0]?.clientX ?? start) - start
               if (Math.abs(delta) > 60) setImageIndex(index => Math.max(0, Math.min(detail.photos.length - 1, index + (delta < 0 ? 1 : -1))))
-            }}>
+            }}
+            onTouchCancel={() => { touchStart.current = null }}>
             {photo.media_type === 'video'
               ? <video className="staff-detail-photo" controls playsInline preload="metadata"
                   src={mediaUrl(`${API_BASE_URL}/staff-photos/${photo.id}/image`)} />
@@ -605,10 +585,11 @@ export default function StaffGallery({ venue, admin = false, onSelect, search = 
                 onTouchEnd={event => {
                   const start = touchStart.current
                   touchStart.current = null
-                  if (!photoFirst || start === null || !detail?.photos.length) return
+                  if (admin || start === null || !detail?.photos.length) return
                   const delta = (event.changedTouches[0]?.clientX ?? start) - start
                   if (Math.abs(delta) > 60) setImageIndex(index => Math.max(0, Math.min(detail.photos.length - 1, index + (delta < 0 ? 1 : -1))))
                 }}
+                onTouchCancel={() => { touchStart.current = null }}
                 alt={`工号 ${selected.code} 的第 ${imageIndex + 1} 张照片`} />
         )}
         {detail.photos.length > 1 && (clubStyle && photoFirst ? (
@@ -632,13 +613,6 @@ export default function StaffGallery({ venue, admin = false, onSelect, search = 
         {!photoFirst && <p className="staff-meta">首次收录：{photo.first_seen}</p>}
       </>}
       </div>
-      {!admin && !(clubStyle && photoFirst && attendanceOnly) && (
-        <SubscriptionDetails
-          state={customerDuty}
-          duration={subscriptionDuration}
-          setDuration={setSubscriptionDuration}
-        />
-      )}
       <div className="staff-detail-summary">
       {ordinaryMassage && !admin ? <><p className="staff-detail-duty">{dutyLabel(selected)}</p>
       {customerDuty?.published_at && <p className="staff-meta">发布时间：{customerDuty.published_at}</p>}
@@ -655,8 +629,30 @@ export default function StaffGallery({ venue, admin = false, onSelect, search = 
       {photoFirst
         ? <p className="staff-meta">发布不代表实时在岗，实际请联系核实。</p>
         : selected.duty_source === 'photo' && <p className="staff-meta">出勤标签依据会所本班次发布的出勤照片，实际在岗请联系核实。</p>}
+      </> : !admin ? <>
+        <p className="staff-detail-duty">{attendanceOnly ? `${shiftName}出勤` : dutyLabel(selected)}</p>
+        <p className="staff-meta">发布不代表实时在岗，实际请联系核实。</p>
+        <div className="mingxi-detail-prices" aria-label={selected.price_options?.length ? '牌价' : '价格'}>
+          {selected.price_options?.length
+            ? selected.price_options.map(option => <p key={`${option.board}-${option.minutes}-${option.label}`}>
+              {option.minutes}分钟 · {option.label} ${displayMingxiPrice(option.price_usd)}
+            </p>)
+            : <p>{selected.price_usd == null
+              ? '价格待确认'
+              : `$${displayMingxiPrice(selected.price_usd)} · ${selected.price_detail || '价格待确认'}`}</p>}
+        </div>
       </> : null}
       </div>
+      {!admin && !(clubStyle && photoFirst && attendanceOnly) && (
+        <SubscriptionDetails
+          id={selected.id}
+          code={selected.code}
+          onDuty={Boolean(selected.duty_label)}
+          subscription={subscription}
+          duration={subscriptionDuration}
+          setDuration={setSubscriptionDuration}
+        />
+      )}
       {admin && detail && <div className="staff-admin-description">
         <label htmlFor={`staff-description-${selected.id}`}>添加说明（仅后台可见）</label>
         <textarea id={`staff-description-${selected.id}`} value={description} maxLength={2000}

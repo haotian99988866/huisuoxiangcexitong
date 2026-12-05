@@ -94,7 +94,50 @@
   white-space: nowrap;
 }
 
-.ink-app .ktv-board .ktv-room-card .copy-contact-button {
-  padding: 8px 6px;
+.ktv-player-actions {
+  width: min(100% - 32px, 360px);
+  margin: 0 auto;
+  padding: 14px 0;
+  color: #fff;
+}
+
+.ktv-pricing {
+  display: grid;
+  gap: 10px;
+}
+
+.ktv-pricing-intro {
+  margin: 0;
+  color: var(--ink-muted, #888);
   font-size: 12px;
+}
+
+.ktv-price-group {
+  padding: 12px 14px;
+  border: 1px solid var(--ink-line);
+  border-radius: 14px;
+  background: var(--home-reading-surface);
+}
+
+.ktv-price-group h4 {
+  margin: 0 0 6px;
+  color: var(--ink-accent);
+  font-size: 13px;
+}
+
+.ktv-price-group p {
+  margin: 0;
+  padding: 8px 0;
+  color: var(--ink-text, #555);
+  font-size: 13px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.ktv-price-group p + p {
+  border-top: 1px dashed var(--ink-line);
+}
+
+.ktv-consult {
+  margin-top: 20px;
 }

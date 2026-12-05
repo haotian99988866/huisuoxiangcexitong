@@ -2,14 +2,14 @@ import ModuleIcon from '../ModuleIcon'
 import CopyBooking from '../CopyBooking'
 import LazyMedia from '../media/LazyMedia'
 import ContactButton from '../media/ContactButton'
-import { contactName, mediaUrl } from '../../utils/tenant'
-import { API_BASE_URL, hasTelegramBackButton } from '../../utils/twa'
+import { mediaUrl } from '../../utils/tenant'
+import { API_BASE_URL } from '../../utils/twa'
+import { groupKtvPriceLines } from '../../utils/ktvPricing'
 import {
   attendanceHeadingRowStyle,
   attendanceInlineHeadingStyle,
   attendancePanelStyle,
   formatChannelMessageTime,
-  ktvBookingButtonStyle,
   ktvBookingUrl,
   ktvPriceLines,
   ktvVideoInfo,
@@ -23,6 +23,7 @@ export default function KtvBoard({
   setKtvVideo,
   closeKtvVideo,
 }) {
+  const priceSections = groupKtvPriceLines((selectedVenue.ktv_texts || []).flatMap(ktvPriceLines))
   return (
     <div className="ktv-board" style={{ ...attendancePanelStyle, marginBottom: '24px' }}>
       <div style={{ ...attendanceHeadingRowStyle, marginBottom: '12px' }}>
@@ -58,7 +59,6 @@ export default function KtvBoard({
                 <div className="ktv-room-title">
                   {info.hall}{video.room_number ? ` ${video.room_number}` : ''}
                 </div>
-                <CopyBooking url={ktvBookingUrl(video)} compact label={`复制并联系${contactName()}`} />
               </div>
             </div>
             )
@@ -80,7 +80,6 @@ export default function KtvBoard({
             display: 'flex', flexDirection: 'column', justifyContent: 'center'
           }}
         >
-          {!hasTelegramBackButton && (
           <button
             type="button"
             aria-label="关闭"
@@ -89,13 +88,12 @@ export default function KtvBoard({
               position: 'absolute',
               top: 'calc(var(--tg-safe-area-inset-top, 0px) + var(--tg-content-safe-area-inset-top, 0px) + 14px)',
               right: '14px', zIndex: 2,
-              width: '40px', height: '40px', borderRadius: '50%', border: 0,
+              width: '44px', height: '44px', borderRadius: '50%', border: 0,
               background: 'rgba(0,0,0,0.6)', color: '#fff', fontSize: '22px', cursor: 'pointer'
             }}
           >
             ✕
           </button>
-          )}
           <video
             autoPlay
             controls
@@ -107,42 +105,28 @@ export default function KtvBoard({
           />
           <div
             onClick={event => event.stopPropagation()}
-            style={{ display: 'flex', gap: '12px', justifyContent: 'center', padding: '14px' }}
+            className="ktv-player-actions"
           >
-            <CopyBooking key={ktvVideo.id} url={ktvBookingUrl(ktvVideo)} compact />
-            <button
-              type="button"
-              onClick={() => closeKtvVideo()}
-              style={{ ...ktvBookingButtonStyle, background: '#555', border: 0 }}
-            >
-              关闭
-            </button>
+            <CopyBooking key={ktvVideo.id} url={ktvBookingUrl(ktvVideo)} compact label="咨询此包房" />
           </div>
         </div>
       )}
       {(selectedVenue.ktv_texts || []).length > 0 && (
         <div style={{ marginTop: '20px' }}>
           <h3 style={{ ...attendanceInlineHeadingStyle, marginBottom: '10px' }}><ModuleIcon name="recharge" />消费模式及价格</h3>
-          <div style={{
-            background: 'var(--home-reading-surface)', border: '1px solid var(--ink-line)',
-            borderRadius: '14px', padding: '6px 14px'
-          }}>
-            {selectedVenue.ktv_texts.flatMap(ktvPriceLines).map((line, index) => (
-              <p key={index} style={{
-                margin: 0, padding: '8px 0', fontSize: '13px', lineHeight: 1.6,
-                color: line.includes('消费明细') ? 'var(--ink-accent)' : '#555',
-                fontWeight: line.includes('消费明细') ? 700 : 400,
-                borderBottom: '1px dashed var(--ink-line)'
-              }}>
-                {line}
-              </p>
+          <div className="ktv-pricing">
+            {priceSections.intro.map((line, index) => <p className="ktv-pricing-intro" key={index}>{line}</p>)}
+            {priceSections.groups.map(group => (
+              <section className="ktv-price-group" key={group.title}>
+                <h4>{group.title}</h4>
+                {group.lines.map((line, index) => <p key={index}>{line}</p>)}
+              </section>
             ))}
           </div>
         </div>
       )}
-      <div style={{ marginTop: '20px', padding: '20px', textAlign: 'center', background: 'var(--home-surface)', borderRadius: '14px' }}>
-        <p style={{ color: 'var(--ink-accent)', marginBottom: '12px' }}>想了解更多包房、消费价格或预订详情？</p>
-        <ContactButton title="名玺水汇KTV包房、消费价格及预订详情" />
+      <div className="ktv-consult">
+        <ContactButton title="名玺水汇KTV包房、消费价格及预订详情" contactOnly label="咨询价格 / 预订" />
       </div>
     </div>
   )

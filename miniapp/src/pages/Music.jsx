@@ -226,6 +226,7 @@ export default function Music() {
           ))}</ul>
           {player.tracks.length > 0 && <LoadMore hasMore={visibleCount < filtered.length}
             disabled={!!sheet || player.status === 'loading'}
+            progress={visibleCount}
             onLoad={() => setVisibleCount(count => count + 20)} />}
         </section>
       )}
@@ -291,7 +292,7 @@ export default function Music() {
               <MusicIcon name={selected.tracks.includes(track.id) ? 'check' : 'plus'} size={18} /></button>
           ))}
           {!pickTracks.length && <p className="music-hint">没有找到匹配歌曲。</p>}
-          <LoadMore hasMore={pickCount < pickTracks.length} onLoad={() => setPickCount(count => count + 20)} />
+          <LoadMore hasMore={pickCount < pickTracks.length} progress={pickCount} onLoad={() => setPickCount(count => count + 20)} />
           <button type="button" className="music-primary music-wide" onClick={closeSheet}>完成添加</button>
         </>}
         {sheet === 'share' && <>

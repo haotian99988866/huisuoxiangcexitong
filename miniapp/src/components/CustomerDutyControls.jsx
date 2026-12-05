@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import MusicDialog from './MusicDialog'
+import { isTenantEntry } from '../utils/tenant'
+import { subscriptionDisplay } from '../utils/customerSubscriptionDisplay'
 
 const expiryLabel = value => {
   if (!value) return '长期有效，随时可取消'
@@ -16,7 +18,12 @@ export function SubscriptionControl({
   const state = subscription.states?.[id]
   const pending = subscription.pending[id]
   const published = state ? Boolean(state.published_at) : onDuty
-  if (published && !state?.subscribed && !pending) return null
+  const { visible } = subscriptionDisplay({
+    state, pending, onDuty, authenticated: subscription.authenticated, tenant: isTenantEntry(),
+    corrupt: subscription.corrupt, refreshing: subscription.refreshing, busy: subscription.busy,
+    loaded: subscription.states != null,
+  })
+  if (!visible) return null
   const who = code ? `工号 ${code}` : (label || `档案 #${id}`)
   return <button type="button" className={`staff-replace delivery-subscribe${compact ? ' delivery-subscribe-compact' : ''}${state?.subscribed ? ' is-subscribed' : ''}`}
     aria-label={`${state?.subscribed ? '取消订阅' : '订阅出勤'} · ${who}`}
@@ -45,19 +52,27 @@ export function SubscriptionFeedback({ subscription }) {
   </>
 }
 
-export function SubscriptionDetails({ state, duration, setDuration }) {
+export function SubscriptionDetails({ id, onDuty, code, label, subscription, duration, setDuration, delivery = false }) {
+  const state = subscription.states?.[id]
+  const pending = subscription.pending[id]
+  const display = subscriptionDisplay({
+    state, pending, onDuty, authenticated: subscription.authenticated, tenant: isTenantEntry(),
+    corrupt: subscription.corrupt, refreshing: subscription.refreshing, busy: subscription.busy,
+    loaded: subscription.states != null,
+  })
+  if (!display.visible) return null
   const subscribed = Boolean(state?.subscribed)
-  return <div className="mingxi-subscription-details">
-    <div>
+  return <details className="mingxi-subscription-details">
+    <summary>
       <strong>出勤订阅</strong>
-      <span>{subscribed ? expiryLabel(state.expires_at) : '新出勤发布时提醒一次'}</span>
-    </div>
+      <span>{display.reason || (subscribed ? expiryLabel(state.expires_at) : '查看提醒设置')}</span>
+    </summary>
     <ul>
-      <li>白班、晚班各最多提醒一次，只提醒订阅后的新发布。</li>
-      <li>发布记录不代表实时在岗，具体请联系确认。</li>
-      <li>可随时取消；到期后不会自动续订。</li>
+      <li>{delivery ? '每个晚班最多提醒一次' : '白班、晚班各最多提醒一次'}，只提醒订阅后的新发布。</li>
+      <li>{delivery ? '默认订阅30天，' : ''}可随时取消；到期后不会自动续订。</li>
+      <li>请先在机器人聊天中点击开始。</li>
     </ul>
-    {!subscribed && <label>
+    {!delivery && !subscribed && !pending && !display.reason && <label>
       订阅期限
       <select value={duration} onChange={event => setDuration(event.target.value)}>
         <option value="shift">仅本班次</option>
@@ -66,7 +81,8 @@ export function SubscriptionDetails({ state, duration, setDuration }) {
         <option value="forever">长期有效</option>
       </select>
     </label>}
-  </div>
+    <SubscriptionControl id={id} code={code} label={label} onDuty={onDuty} subscription={subscription} duration={duration} />
+  </details>
 }
 
 export function SubscribedManager({ members, subscription, onOpen }) {

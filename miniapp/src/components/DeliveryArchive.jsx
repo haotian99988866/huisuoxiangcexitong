@@ -5,7 +5,7 @@ import MusicDialog from './MusicDialog'
 import CopyBooking from './CopyBooking'
 import { bookingUrl } from '../utils/booking'
 import useCustomerSubscriptions from '../utils/useCustomerSubscriptions'
-import { SubscriptionControl, SubscriptionFeedback } from './CustomerDutyControls'
+import { SubscriptionControl, SubscriptionDetails, SubscriptionFeedback } from './CustomerDutyControls'
 import LazyMedia from './media/LazyMedia'
 import PhotoSkeleton from './media/PhotoSkeleton'
 import NoticeCard from './media/NoticeCard'
@@ -24,7 +24,7 @@ export default function DeliveryArchive({ venue, photoFirst = false, attendanceO
   const dutyLabel = person => {
     const state = subscription.states?.[person.id]
     return state ? state.published_at ? '今晚出勤' : state.shift === '晚班' ? '本班未见照片' : '外送仅晚班'
-      : person.attendance_overlay
+      : person.attendance_overlay || (person.on_duty ? '今晚出勤' : '出勤记录待确认')
   }
   const shortOverlay = person => {
     const label = dutyLabel(person)
@@ -97,7 +97,7 @@ export default function DeliveryArchive({ venue, photoFirst = false, attendanceO
       <p className="staff-meta">全部人员 · {data.people.length} 份档案 · {data.shift_date} {data.shift}。
         未见照片不代表实际缺勤。</p>
       <p className="staff-meta">{subscription.authenticated
-        ? '可持续订阅未出勤档案，每个晚班新发布出勤时私信提醒一次，直到取消。'
+        ? '可订阅未出勤档案，默认30天，每个晚班新发布出勤时私信提醒一次，可随时取消。'
         : '请从 Telegram 主入口打开，才能订阅出勤提醒。'}</p>
       <SubscriptionFeedback subscription={subscription} />
       </>}
@@ -142,23 +142,14 @@ export default function DeliveryArchive({ venue, photoFirst = false, attendanceO
       {selected && <MusicDialog title={`${venue.categoryLabel || venue.name} · 档案 #${selected.id}`} className={`account-sheet staff-sheet${photoFirst ? ' mingxi-photo-sheet' : ''}`}
         scrollBody onClose={() => setSelected(null)}
         footer={<><div className="staff-customer-actions">
-          <SubscriptionControl id={selected.id} onDuty={selected.on_duty} subscription={subscription} />
           <SubscriptionFeedback subscription={subscription} />
-          {!photoFirst && <p className="staff-meta">{subscription.authenticated
-            ? '持续订阅，每个晚班提醒一次，可随时取消。请先在机器人聊天中点击开始。'
-            : '请从 Telegram 主入口打开，才能订阅。'}仅提醒订阅后的频道照片新发布，出勤发布不代表实时在岗。</p>}
         </div><CopyBooking key={selected.id} url={contact} /></>}>
         <div className="staff-detail-media">
-        {photoFirst && selected.media.length > 1 && <div className="staff-pages">
-          <button type="button" onClick={() => move(-1)}>上一张</button>
-          <span>{mediaIndex + 1} / {selected.media.length}</span>
-          <button type="button" onClick={() => move(1)}>下一张</button>
-        </div>}
-        {pageMedia.map(item => <div key={item.id}
-          onTouchStart={event => { touchStart.current = event.touches[0].clientX }}
+        {pageMedia.map(item => <div key={item.id} className={photoFirst ? 'mingxi-detail-hero' : undefined}
+          onTouchStart={event => { touchStart.current = item.type === 'video' ? null : event.touches[0]?.clientX ?? null }}
           onTouchEnd={event => {
             if (photoFirst && selected.media.length > 1 && touchStart.current !== null) {
-              const distance = event.changedTouches[0].clientX - touchStart.current
+              const distance = (event.changedTouches[0]?.clientX ?? touchStart.current) - touchStart.current
               if (Math.abs(distance) >= 60) move(distance > 0 ? -1 : 1)
             }
             touchStart.current = null
@@ -169,9 +160,19 @@ export default function DeliveryArchive({ venue, photoFirst = false, attendanceO
               src={mediaUrl(`${API_BASE_URL}/delivery-media/${item.id}`)} />
             : <LazyMedia className="staff-detail-photo" alt={`档案 #${selected.id}`}
               src={mediaUrl(`${API_BASE_URL}/delivery-media/${item.id}`)} />}
+          {photoFirst && selected.media.length > 1 && <span className="mingxi-detail-count">{mediaIndex + 1}/{selected.media.length}</span>}
         </div>)}
+        {photoFirst && selected.media.length > 1 && <div className="staff-pages">
+          <button type="button" onClick={() => move(-1)}>上一张</button>
+          <span>{mediaIndex + 1} / {selected.media.length}</span>
+          <button type="button" onClick={() => move(1)}>下一张</button>
+        </div>}
         </div>
-        <p className="staff-meta">{dutyLabel(selected)} · 发布不代表实时在岗</p>
+        <div className="staff-detail-summary">
+          <p className="staff-detail-duty">{dutyLabel(selected)}</p>
+          <p className="staff-meta">价格请咨询 · 发布不代表实时在岗，实际请联系核实。</p>
+        </div>
+        <SubscriptionDetails id={selected.id} onDuty={selected.on_duty} subscription={subscription} delivery />
       </MusicDialog>}
     </>}
   </section>

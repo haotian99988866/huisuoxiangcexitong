@@ -1,6 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { bookingUrl } from './booking.js'
+import { bookingUrl, shouldCopyBooking } from './booking.js'
+
+test('only Telegram Mini Apps copy a booking in the background', () => {
+  assert.equal(shouldCopyBooking(undefined), false)
+  assert.equal(shouldCopyBooking({ initData: '', platform: 'unknown' }), false)
+  assert.equal(shouldCopyBooking({ initData: 'signed-data', platform: 'unknown' }), true)
+  assert.equal(shouldCopyBooking({ initData: '', platform: 'ios' }), true)
+})
 
 test('draft preserves descriptions and source links', () => {
   const source = 'https://t.me/c/12345/67'
