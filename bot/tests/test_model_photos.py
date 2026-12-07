@@ -1,4 +1,3 @@
-import io
 import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -10,9 +9,10 @@ import uuid
 
 from PIL import Image
 import pymysql
-from telethon import types
+from telethon import errors, types
 
 import api_server
+import adult_ingest
 import model_photos as catalog
 import model_photo_ingest as ingest
 
@@ -32,7 +32,7 @@ class ModelPhotoTests(unittest.TestCase):
         result = catalog.serialize(self.row(), detail=True)
         self.assertEqual(result["cover"], "model-photos/21/media/1?thumb=1")
         self.assertEqual(result["media"][0]["url"], "https://t.me/jpmtTG/21")
-        self.assertEqual(result["media"][1]["url"], "model-photos/21/media/1")
+        self.assertEqual(result["media"][1]["url"], "https://t.me/jpmtTG/22")
         self.assertNotIn("file", result["media"][1])
         self.assertNotIn("media", catalog.serialize(self.row()))
 
@@ -54,18 +54,13 @@ class ModelPhotoTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 catalog.image_path(value)
 
-    def test_pictures_are_resized_and_metadata_removed(self):
-        original = io.BytesIO()
-        Image.new("RGB", (2400, 1200), "white").save(original, "JPEG")
-        with tempfile.TemporaryDirectory() as folder, patch.object(
-            catalog, "image_path", side_effect=lambda name: Path(folder) / name
-        ):
-            ingest.save_picture(original.getvalue(), 22)
-            with Image.open(Path(folder) / "22-photo.jpg") as image:
-                self.assertEqual(image.size, (1920, 960))
-            with Image.open(Path(folder) / "22-thumb.jpg") as image:
-                self.assertEqual(image.size, (480, 240))
-            self.assertEqual(list(Path(folder).glob("*.part")), [])
+    def test_new_photo_without_preview_has_no_cover_but_links_to_channel(self):
+        row = self.row()
+        row["media"] = json.dumps([{"type": "photo", "message_id": 22}])
+        result = catalog.serialize(row, detail=True)
+        self.assertIsNone(result["cover"])
+        self.assertIsNone(result["media"][0]["thumb"])
+        self.assertEqual(result["media"][0]["url"], "https://t.me/jpmtTG/22")
 
 
 class ModelPhotoApiTests(unittest.TestCase):
@@ -125,7 +120,7 @@ class ModelIngestTests(unittest.IsolatedAsyncioTestCase):
         self.store.activation = lambda: self.date.timestamp() - 1
         self.channel = SimpleNamespace(id=catalog.SOURCE_ID, noforwards=False)
 
-        async def request(operation):
+        async def request(operation, **kwargs):
             return await operation()
         self.store.request = request
         self.reader = SimpleNamespace(
@@ -133,27 +128,49 @@ class ModelIngestTests(unittest.IsolatedAsyncioTestCase):
             get_messages=AsyncMock(), download_media=AsyncMock(return_value=b"image"))
 
     def message(self, ident, *, photo=False, video=False, group=None):
-        document = SimpleNamespace(thumbs=[], attributes=[
+        document = SimpleNamespace(id=ident * 10, thumbs=[], attributes=[
             types.DocumentAttributeVideo(duration=5, w=1920, h=1080)]) if video else None
         return SimpleNamespace(
-            id=ident, photo=SimpleNamespace() if photo else None, video=document,
+            id=ident, photo=SimpleNamespace(id=ident * 10) if photo else None, video=document,
             message="写真作品", entities=[], grouped_id=group, date=self.date, noforwards=False)
 
     def job(self, ids):
         self.store.enqueue(catalog.SOURCE_ID, "adult", ids, self.date.timestamp())
         return self.store.pending(catalog.SOURCE_ID, "adult")
 
-    async def test_photo_and_video_album_becomes_one_work_without_video_download(self):
+    async def test_photo_and_video_album_becomes_one_work_without_media_download(self):
         messages = [self.message(21, photo=True, group=9), self.message(22, video=True, group=9)]
         self.reader.get_messages.return_value = messages
         with patch.object(ingest, "complete_album", AsyncMock(return_value=messages)), \
-                patch.object(ingest, "save_picture"), patch.object(catalog, "save") as save:
+                patch.object(catalog, "save") as save:
             await ingest.collect(self.reader, self.channel, self.store, self.job([21, 22]))
         self.assertEqual(save.call_count, 1)
         self.assertEqual(save.call_args.args[0], 21)
         self.assertEqual([item["type"] for item in save.call_args.args[3]], ["photo", "video"])
-        self.reader.download_media.assert_awaited_once_with(messages[0], file=bytes)
+        self.reader.download_media.assert_not_awaited()
         self.assertEqual(self.store.connection.execute("SELECT status FROM jobs").fetchone()[0], "sent")
+
+    async def test_existing_partial_preview_reused_only_for_matching_media(self):
+        messages = [self.message(21, photo=True, group=9), self.message(22, photo=True, group=9)]
+        self.reader.get_messages.return_value = messages
+        with tempfile.TemporaryDirectory() as folder, \
+                patch.object(catalog, "image_path", side_effect=lambda name: Path(folder) / name), \
+                patch.object(ingest, "complete_album", AsyncMock(return_value=messages)), \
+                patch.object(catalog, "save") as save:
+            for suffix in ("photo", "thumb"):
+                Image.new("RGB", (10, 10), "white").save(Path(folder) / f"21-{suffix}.jpg")
+            with self.store.connection:
+                self.store.connection.execute("INSERT INTO model_media_progress VALUES(?,?,?)",
+                                              (21, messages[0].photo.id, "photo"))
+            job = self.job([21, 22])
+            self.assertTrue(self.store.picture_ready(21, messages[0].photo.id))
+            self.assertFalse(self.store.picture_ready(21, messages[0].photo.id + 1))
+            await ingest.collect(self.reader, self.channel, self.store, job)
+            self.reader.download_media.assert_not_awaited()
+            self.assertEqual(save.call_args.args[3][0]["thumb"], "21-thumb.jpg")
+            self.assertIsNone(save.call_args.args[3][1]["thumb"])
+            self.assertEqual(self.store.connection.execute(
+                "SELECT COUNT(*) FROM model_media_progress").fetchone()[0], 0)
 
     async def test_single_photo_and_video_are_supported(self):
         for is_video in (False, True):
@@ -163,11 +180,10 @@ class ModelIngestTests(unittest.IsolatedAsyncioTestCase):
                 message = self.message(21, photo=not is_video, video=is_video)
                 self.reader.get_messages.return_value = [message]
                 self.reader.download_media.reset_mock()
-                with patch.object(ingest, "save_picture"), patch.object(catalog, "save") as save:
+                with patch.object(catalog, "save") as save:
                     await ingest.collect(self.reader, self.channel, self.store, self.job([21]))
                 self.assertEqual(save.call_args.args[3][0]["type"], "video" if is_video else "photo")
-                if is_video:
-                    self.reader.download_media.assert_not_awaited()
+                self.reader.download_media.assert_not_awaited()
 
     async def test_pre_activation_and_deleted_members_are_not_collected(self):
         message = self.message(21, photo=True)
@@ -196,6 +212,83 @@ class ModelIngestTests(unittest.IsolatedAsyncioTestCase):
             await ingest.scan(self.reader, self.channel, self.store)
         self.assertIsNone(self.store.pending(catalog.SOURCE_ID, "adult"))
         self.assertEqual(self.store.cursor(catalog.SOURCE_ID)["live"], 21)
+
+    async def test_scan_accepts_photo_only_without_changing_adult_filter(self):
+        messages = [self.message(21, photo=True), self.message(22), self.message(23, video=True),
+                    self.message(24, photo=True, group=9), self.message(25, photo=True, group=9)]
+
+        async def iterate(channel, **options):
+            for message in messages:
+                yield message
+
+        self.reader.iter_messages = iterate
+        with patch("adult_ingest.complete_album", AsyncMock(return_value=messages[-2:])):
+            await ingest.scan(self.reader, self.channel, self.store, include_photos=True)
+        rows = self.store.connection.execute("SELECT message_ids FROM jobs ORDER BY rowid").fetchall()
+        self.assertEqual([json.loads(row[0]) for row in rows], [[21], [23], [24, 25]])
+        with self.store.connection:
+            self.store.connection.execute("DELETE FROM jobs")
+            self.store.connection.execute("UPDATE service_progress SET live=20")
+        with patch("adult_ingest.complete_album", AsyncMock(return_value=messages[-2:])):
+            await adult_ingest.scan(self.reader, self.channel, self.store)
+        rows = self.store.connection.execute("SELECT message_ids FROM jobs").fetchall()
+        self.assertEqual([json.loads(row[0]) for row in rows], [[23]])
+
+    async def test_pending_jobs_are_processed_before_optional_scan(self):
+        self.store.set_enabled(True)
+        self.job([21])
+        with patch.object(ingest, "scan", new_callable=AsyncMock) as scan, \
+                patch.object(ingest, "collect", new_callable=AsyncMock) as collect:
+            self.assertTrue(await ingest.process_turn(self.reader, self.channel, self.store, scan_due=False))
+            scan.assert_not_awaited()
+            collect.assert_awaited_once()
+            await ingest.process_turn(self.reader, self.channel, self.store, scan_due=True)
+            scan.assert_awaited_once_with(self.reader, self.channel, self.store, include_photos=True)
+
+    async def test_rate_limit_reserves_spacing_and_persists_longer_flood_waits(self):
+        self.store.request = ingest.ModelStore.request.__get__(self.store)
+        now = 1000
+        with patch.object(ingest.time, "time", side_effect=lambda: now):
+            self.assertEqual(await self.store.request(AsyncMock(return_value="ok")), "ok")
+            self.assertEqual(self.store.deadline(), now + 20)
+            now += 20
+            with self.assertRaises(errors.FloodWaitError):
+                await self.store.request(AsyncMock(side_effect=errors.FloodWaitError(request=None, capture=3)))
+            self.assertEqual(self.store.deadline(), now + 900)
+            path = Path(self.store.connection.execute("PRAGMA database_list").fetchone()[2])
+            reopened = ingest.ModelStore(path)
+            self.addCleanup(reopened.close)
+            self.assertEqual(reopened.deadline(), now + 900)
+            now += 900
+            with self.assertRaises(errors.FloodWaitError):
+                await self.store.request(AsyncMock(side_effect=errors.FloodWaitError(request=None, capture=2000)))
+            self.assertEqual(self.store.deadline(), now + 2060)
+            self.store.clear_flood_streak()
+            self.assertIsNone(self.store.connection.execute(
+                "SELECT value FROM service_settings WHERE key='flood_streak'").fetchone())
+
+    async def test_empty_queue_is_scanned_before_processing_new_work(self):
+        self.store.set_enabled(True)
+
+        async def scan(reader, channel, store, *, include_photos):
+            self.assertTrue(include_photos)
+            self.job([21])
+
+        with patch.object(ingest, "scan", side_effect=scan), \
+                patch.object(ingest, "collect", new_callable=AsyncMock) as collect:
+            self.assertTrue(await ingest.process_turn(self.reader, self.channel, self.store, scan_due=False))
+            collect.assert_awaited_once()
+
+    async def test_flood_does_not_remove_queued_work_or_scan_first(self):
+        self.store.set_enabled(True)
+        self.job([21])
+        with patch.object(ingest, "scan", new_callable=AsyncMock) as scan, \
+                patch.object(ingest, "collect", new_callable=AsyncMock,
+                             side_effect=errors.FloodWaitError(request=None, capture=3)):
+            with self.assertRaises(errors.FloodWaitError):
+                await ingest.process_turn(self.reader, self.channel, self.store, scan_due=False)
+            scan.assert_not_awaited()
+        self.assertEqual(self.store.pending(catalog.SOURCE_ID, "adult")["status"], "queued")
 
     async def test_activation_and_cursor_survive_restart(self):
         path = Path(self.store.connection.execute("PRAGMA database_list").fetchone()[2])

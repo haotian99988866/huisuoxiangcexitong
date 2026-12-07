@@ -3,7 +3,6 @@ import { Link, useLocation, useNavigate } from 'react-router-dom'
 import AccountHeader from '../components/AccountHeader'
 import ModuleIcon from '../components/ModuleIcon'
 import { LoadMore } from '../components/ContinuousList'
-import { PhotoViewer } from './Announcements'
 import { durationText } from './MovieList'
 import { API_BASE_URL, bindBackButton, errorText, openTelegramLink } from '../utils/twa'
 import { mediaUrl, tenantHeaders } from '../utils/tenant'
@@ -16,7 +15,6 @@ import '../components/CatalogSearch.css'
 
 const itemKey = item => item.id
 const filters = [['all', '全部作品'], ['photos', '写真图集'], ['videos', '影像视频']]
-const photoSrc = (item, retry = 0) => mediaUrl(modelMediaPath(API_BASE_URL, item.url, retry))
 const mediaSrc = path => mediaUrl(modelMediaPath(API_BASE_URL, path))
 const counts = item => `${item.photo_count} 张照片 · ${item.video_count} 个视频`
 
@@ -130,7 +128,6 @@ function ModelCard({ item }) {
 function ModelPhotoDetail({ id }) {
   const [attempt, setAttempt] = useState(0)
   const [state, setState] = useState({ data: null, error: '', loading: Boolean(id) })
-  const [viewer, setViewer] = useState(null)
   useEffect(() => {
     window.scrollTo(0, 0)
     if (!id) { setState({ data: null, error: '作品不存在', loading: false }); return undefined }
@@ -145,7 +142,6 @@ function ModelPhotoDetail({ id }) {
       }).finally(() => clearTimeout(timer))
     return () => { active = false; clearTimeout(timer); controller.abort() }
   }, [id, attempt])
-  const photos = state.data?.media.filter(item => item.type === 'photo') || []
   return <main className="model-photos-page">
     <PortfolioHeader detail />
     {state.loading ? <div className="model-state" role="status"><PortfolioIcon /><p>正在展开作品…</p></div>
@@ -158,11 +154,10 @@ function ModelPhotoDetail({ id }) {
             <p className="model-meta">{counts(state.data)}</p>
             {state.data.published_at && <time className="model-date">{state.data.published_at}</time>}
           </header>
-          <div className="model-content-heading"><h3>作品影集</h3><span>照片可放大 · 视频跳转原帖</span></div>
+          <div className="model-content-heading"><h3>作品影集</h3><span>照片和视频在 Telegram 查看</span></div>
           {!state.data.media.length ? <p className="model-state">暂无照片或视频。</p>
             : <div className="model-media-grid">{state.data.media.map((item, index) =>
-              item.type === 'photo' ? <PhotoTile key={index} item={item} index={index}
-                onOpen={() => setViewer(photos.indexOf(item))} />
+              item.type === 'photo' ? <PhotoTile key={index} item={item} index={index} />
                 : item.type === 'video' ? <button className="model-video" type="button" key={index}
                   onClick={() => openTelegramLink(item.url)}>
                   {item.thumb ? <img src={mediaSrc(item.thumb)} alt="" loading="lazy" /> : <PortfolioPlaceholder video />}
@@ -172,16 +167,14 @@ function ModelPhotoDetail({ id }) {
           {state.data.body && <details className="model-description"><summary>作品说明</summary><p className="model-body">{state.data.body}</p></details>}
           <Link className="model-bottom-back" to="/model-photos">← 返回作品列表</Link>
         </article>}
-    {viewer !== null && <PhotoViewer photos={photos} initialIndex={viewer} onClose={() => setViewer(null)} resolveImage={photoSrc} />}
   </main>
 }
 
-function PhotoTile({ item, index, onOpen }) {
+function PhotoTile({ item, index }) {
   const [failed, setFailed] = useState(false)
-  const [retry, setRetry] = useState(0)
-  if (failed) return <button type="button" className="model-photo-retry" onClick={() => { setFailed(false); setRetry(value => value + 1) }}>图片加载失败，点击重试</button>
-  return <button type="button" className="model-photo" aria-label={`查看第 ${index + 1} 项照片大图`} onClick={onOpen}>
-    <img src={mediaUrl(modelMediaPath(API_BASE_URL, item.thumb || item.url, retry))} alt="" loading="lazy" onError={() => setFailed(true)} />
-    <span>点击放大</span>
+  return <button type="button" className="model-photo" aria-label={`在 Telegram 查看第 ${index + 1} 项照片`} onClick={() => openTelegramLink(item.url)}>
+    {item.thumb && !failed ? <img src={mediaSrc(item.thumb)} alt="" loading="lazy" onError={() => setFailed(true)} />
+      : <PortfolioPlaceholder />}
+    <span>{failed ? '预览加载失败 · 前往 Telegram' : '在 Telegram 查看 ↗'}</span>
   </button>
 }

@@ -21,7 +21,7 @@ test('详情编号及后端相对媒体路径', () => {
 
 test('详情请求使用约定 action、数字编号并处理不存在和异常响应', async () => {
   const signal = new AbortController().signal
-  const data = { id: 12, media: [{ type: 'photo', url: 'model-photos/12/media/0' }] }
+  const data = { id: 12, media: [{ type: 'photo', url: 'https://t.me/jpmtTG/12' }] }
   const fetcher = async (url, options) => {
     assert.equal(url, '/api/webhook')
     assert.deepEqual(JSON.parse(options.body), { action: 'get_model_photo', id: 12 })

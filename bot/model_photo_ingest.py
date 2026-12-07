@@ -1,16 +1,14 @@
-"""Index new model photo works without downloading or proxying video files."""
+"""Index new model photo works without downloading media."""
 import argparse
 import asyncio
 from datetime import timezone
-import io
 import json
 import logging
 import math
-import shutil
 import time
 
 import pymysql
-from PIL import Image, ImageOps
+from PIL import Image
 from telethon import errors, types
 
 from adult_ingest import AdultStore, SourceValidationError, create_reader, scan
@@ -20,8 +18,22 @@ from service_posts import clean_body
 
 logger = logging.getLogger(__name__)
 
+REQUEST_INTERVAL = 20
+FLOOD_COOLDOWN = 15 * 60
+MAX_FLOOD_COOLDOWN = 60 * 60
+SCAN_AFTER_JOBS = 5
+
 
 class ModelStore(AdultStore):
+    def __init__(self, path):
+        super().__init__(path)
+        self.connection.execute("""
+            CREATE TABLE IF NOT EXISTS model_media_progress (
+                message_id INTEGER PRIMARY KEY, media_id INTEGER NOT NULL, kind TEXT NOT NULL
+            )
+        """)
+        self.connection.commit()
+
     def activate(self):
         if self.activation() is not None:
             return
@@ -31,28 +43,54 @@ class ModelStore(AdultStore):
             self.connection.execute("INSERT INTO service_settings VALUES('activation_at',?)",
                                     (math.ceil(time.time()),))
 
+    async def request(self, operation, *, context="scan"):
+        while self.deadline() > time.time():
+            await asyncio.sleep(min(30, self.deadline() - time.time()))
+        self.postpone(REQUEST_INTERVAL)
+        try:
+            return await operation()
+        except errors.FloodWaitError as error:
+            with self.connection:
+                row = self.connection.execute(
+                    "SELECT value FROM service_settings WHERE key='flood_streak'").fetchone()
+                streak = min(int(row[0]) + 1 if row else 1, 3)
+                self.connection.execute(
+                    "INSERT INTO service_settings VALUES('flood_streak',?)"
+                    " ON CONFLICT(key) DO UPDATE SET value=excluded.value", (streak,))
+                cooldown = min(FLOOD_COOLDOWN * 2 ** (streak - 1), MAX_FLOOD_COOLDOWN)
+                self.connection.execute(
+                    "INSERT INTO service_settings VALUES('not_before',?)"
+                    " ON CONFLICT(key) DO UPDATE SET value=MAX(value,excluded.value)",
+                    (time.time() + max(error.seconds + 60, cooldown),))
+            logger.warning("Model photo rate limited during %s", context)
+            raise
+        finally:
+            self.postpone(REQUEST_INTERVAL)
 
-def save_picture(data, message_id, *, thumbnail_only=False):
-    if not data or len(data) > 20 * 1024 * 1024:
-        raise ValueError("Model picture missing or exceeds 20 MB")
-    root = model_photos.image_path(f"{message_id}-thumb.jpg").parent
-    root.mkdir(parents=True, exist_ok=True)
-    if shutil.disk_usage(root).free < 1024 ** 3:
-        raise OSError("Model picture storage requires 1 GB free disk reserve")
-    with Image.open(io.BytesIO(data)) as original:
-        normalized = ImageOps.exif_transpose(original).convert("RGB")
-        for suffix, size in (("photo", 1920), ("thumb", 480)):
-            if thumbnail_only and suffix == "photo":
-                continue
-            image = normalized.copy()
-            image.thumbnail((size, size))
-            path = model_photos.image_path(f"{message_id}-{suffix}.jpg")
-            temporary = path.with_suffix(".part")
-            try:
-                image.save(temporary, format="JPEG", quality=85)
-                temporary.replace(path)
-            finally:
-                temporary.unlink(missing_ok=True)
+    def clear_flood_streak(self):
+        with self.connection:
+            self.connection.execute("DELETE FROM service_settings WHERE key='flood_streak'")
+
+    def picture_ready(self, message_id, media_id, *, thumbnail_only=False):
+        kind = "thumb" if thumbnail_only else "photo"
+        row = self.connection.execute(
+            "SELECT media_id,kind FROM model_media_progress WHERE message_id=?", (message_id,)).fetchone()
+        if not row or row["media_id"] != media_id or row["kind"] != kind:
+            return False
+        suffixes = ("thumb",) if thumbnail_only else ("photo", "thumb")
+        try:
+            for suffix in suffixes:
+                with Image.open(model_photos.image_path(f"{message_id}-{suffix}.jpg")) as image:
+                    image.verify()
+        except (OSError, ValueError):
+            logger.warning("Cached model picture %s is unavailable or invalid; downloading again", message_id)
+            return False
+        return True
+
+    def clear_pictures(self, ids):
+        with self.connection:
+            self.connection.executemany("DELETE FROM model_media_progress WHERE message_id=?",
+                                        ((message_id,) for message_id in ids))
 
 
 async def collect(reader, channel, store, job):
@@ -61,14 +99,14 @@ async def collect(reader, channel, store, job):
     if (channel.id != model_photos.SOURCE_ID or job["source"] != channel.id
             or job["is_backfill"] or state is None or activation is None):
         raise ValueError("Model photo job is not authorized for live collection")
-    current = await store.request(lambda: reader.get_entity(channel))
+    current = await store.request(lambda: reader.get_entity(channel), context="source validation")
     if current.id != channel.id or getattr(current, "noforwards", False):
         raise SourceValidationError("Model photo source identity or protection changed")
     ids = json.loads(job["message_ids"])
-    messages = await store.request(lambda: reader.get_messages(channel, ids=ids))
+    messages = await store.request(lambda: reader.get_messages(channel, ids=ids), context="work lookup")
     if not messages or len(messages) != len(ids) or any(message is None for message in messages):
         raise ValueError("Model photo source message unavailable")
-    complete = (await store.request(lambda: complete_album(reader, channel, messages))
+    complete = (await store.request(lambda: complete_album(reader, channel, messages), context="album validation")
                 if messages[0].grouped_id else messages)
     if [message.id for message in complete] != ids:
         raise ValueError("Model photo album changed; not indexing partial work")
@@ -79,19 +117,12 @@ async def collect(reader, channel, store, job):
     media = []
     for message in complete:
         if message.photo:
-            data = await store.request(lambda: reader.download_media(message, file=bytes))
-            await asyncio.to_thread(save_picture, data, message.id)
-            media.append({"type": "photo", "message_id": message.id,
-                          "file": f"{message.id}-photo.jpg", "thumb": f"{message.id}-thumb.jpg"})
+            thumb = (f"{message.id}-thumb.jpg"
+                     if store.picture_ready(message.id, message.photo.id) else None)
+            media.append({"type": "photo", "message_id": message.id, "thumb": thumb})
         elif message.video:
-            thumb = None
-            sizes = [size for size in (message.video.thumbs or [])
-                     if isinstance(size, (types.PhotoSize, types.PhotoSizeProgressive))]
-            if sizes:
-                size = min(sizes, key=lambda item: abs(max(item.w, item.h) - 480))
-                data = await store.request(lambda: reader.download_media(message, file=bytes, thumb=size))
-                await asyncio.to_thread(save_picture, data, message.id, thumbnail_only=True)
-                thumb = f"{message.id}-thumb.jpg"
+            thumb = (f"{message.id}-thumb.jpg"
+                     if store.picture_ready(message.id, message.video.id, thumbnail_only=True) else None)
             duration = next((int(item.duration) for item in message.video.attributes
                              if isinstance(item, types.DocumentAttributeVideo) and item.duration is not None), None)
             media.append({"type": "video", "message_id": message.id, "thumb": thumb, "duration": duration})
@@ -105,9 +136,29 @@ async def collect(reader, channel, store, job):
     published = min(message.date for message in complete).astimezone(timezone.utc).replace(tzinfo=None)
     await asyncio.to_thread(model_photos.save, ids[0], title, body, media, published)
     store.update(job, "sent")
+    store.clear_pictures(ids)
     logger.info("Model work indexed message=%s photos=%s videos=%s", ids[0],
                 sum(item["type"] == "photo" for item in media),
                 sum(item["type"] == "video" for item in media))
+
+
+async def process_turn(reader, channel, store, *, scan_due):
+    job = store.pending(channel.id, "adult")
+    if scan_due or job is None:
+        await scan(reader, channel, store, include_photos=True)
+        if job is None:
+            job = store.pending(channel.id, "adult")
+    if not job or not store.enabled():
+        return False
+    try:
+        await collect(reader, channel, store, job)
+        store.clear_flood_streak()
+    except SourceValidationError:
+        raise
+    except ValueError as error:
+        store.update(job, "failed", error=str(error))
+        logger.exception("Model photo work requires review")
+    return True
 
 
 async def worker(directory):
@@ -115,6 +166,7 @@ async def worker(directory):
         store = ModelStore(directory / "model-photo-ingest.sqlite3")
         reader = None
         channel = None
+        jobs_since_scan = 0
         try:
             await asyncio.to_thread(model_photos.ensure_tables)
             while True:
@@ -146,18 +198,16 @@ async def worker(directory):
                         store.activate()
                         logger.info("Model photo live collection ready activation=%s boundary=%s",
                                     store.activation(), store.cursor(channel.id)["boundary"])
-                    await scan(reader, channel, store)
-                    job = store.pending(channel.id, "adult")
-                    if job and store.enabled():
-                        try:
-                            await collect(reader, channel, store, job)
-                        except SourceValidationError:
-                            raise
-                        except ValueError as error:
-                            store.update(job, "failed", error=str(error))
-                            logger.exception("Model photo work requires review")
+                    scan_due = jobs_since_scan >= SCAN_AFTER_JOBS
+                    if scan_due:
+                        jobs_since_scan = 0
+                    if await process_turn(reader, channel, store, scan_due=scan_due):
+                        jobs_since_scan += 1
+                    else:
+                        await asyncio.sleep(60)
                 except errors.FloodWaitError as error:
-                    logger.warning("Model photo flood wait %s seconds; deadline retained", error.seconds)
+                    logger.warning("Model photo flood wait %s seconds; next request at %s",
+                                   error.seconds, store.deadline())
                 except SourceValidationError:
                     logger.exception("Model photo collection paused")
                     store.set_enabled(False)

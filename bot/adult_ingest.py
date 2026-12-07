@@ -69,7 +69,7 @@ class AdultStore(ServiceStore):
             raise
 
 
-async def scan(reader, channel, store):
+async def scan(reader, channel, store, *, include_photos=False):
     state = store.cursor(channel.id)
     activation = store.activation()
     if state is None or activation is None:
@@ -97,7 +97,7 @@ async def scan(reader, channel, store):
         if time.time() - max(message.date.timestamp() for message in complete) < 10:
             return
         ids = [message.id for message in complete]
-        if (any(message.video for message in complete)
+        if (any(message.video or (include_photos and message.photo) for message in complete)
                 and all(message.id > state["boundary"] and message.date.timestamp() >= activation
                         for message in complete)):
             store.enqueue(channel.id, DESTINATION, ids, min(m.date.timestamp() for m in complete),

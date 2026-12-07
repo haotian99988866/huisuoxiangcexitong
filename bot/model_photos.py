@@ -56,7 +56,7 @@ def save(message_id, title, body, media, published_at):
 def serialize(row, *, detail=False):
     media = json.loads(row["media"]) if isinstance(row["media"], str) else row["media"]
     ident = row["message_id"]
-    cover_index = next((i for i, item in enumerate(media) if item["type"] == "photo"), None)
+    cover_index = next((i for i, item in enumerate(media) if item["type"] == "photo" and item.get("thumb")), None)
     if cover_index is None:
         cover_index = next((i for i, item in enumerate(media) if item.get("thumb")), None)
     result = {
@@ -69,8 +69,7 @@ def serialize(row, *, detail=False):
         result["body"] = row["body"]
         result["media"] = [{
             "type": item["type"],
-            "url": (f"model-photos/{ident}/media/{index}" if item["type"] == "photo"
-                    else f"https://t.me/{SOURCE_USERNAME}/{item['message_id']}"),
+            "url": f"https://t.me/{SOURCE_USERNAME}/{item['message_id']}",
             "thumb": (f"model-photos/{ident}/media/{index}?thumb=1" if item.get("thumb") else None),
             "duration": item.get("duration"),
         } for index, item in enumerate(media)]
