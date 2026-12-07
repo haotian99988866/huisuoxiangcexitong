@@ -17,7 +17,8 @@ def parse_webhook_payload(req):
     hotel_upload = req.path == "/admin-hotel-save"
     delivery_upload = req.path == "/admin-delivery-upload"
     recommendation_upload = req.path == "/admin-venue-recommendation-save"
-    if hotel_upload or delivery_upload or recommendation_upload:
+    publish_upload = req.path == "/admin-channel-publish-upload"
+    if hotel_upload or delivery_upload or recommendation_upload or publish_upload:
         try:
             data = json.loads(req.form.get("payload", ""))
         except (ValueError, TypeError):
@@ -25,6 +26,7 @@ def parse_webhook_payload(req):
         if isinstance(data, dict):
             data["action"] = (
                 "admin_venue_recommendation_save" if recommendation_upload else
+                "admin_channel_publish_upload" if publish_upload else
                 "admin_delivery_staff_upload" if delivery_upload else "admin_hotel_save"
             )
     else:
@@ -46,6 +48,7 @@ def parse_webhook_payload(req):
         "hotel_upload": hotel_upload,
         "delivery_upload": delivery_upload,
         "recommendation_upload": recommendation_upload,
+        "publish_upload": publish_upload,
     }
 
 
@@ -173,6 +176,27 @@ def _model_photos_read(data, *, detail):
         return jsonify({"error": "写真作品暂不可用，请稍后重试"}), 503
 
 
+def _channel_published_read(data, *, detail):
+    if g.tenant is not None:
+        return jsonify({"error": "此租户入口未开放内容专区"}), 403
+    import channel_publishing
+    try:
+        if detail and not data.get("id"):
+            raise ValueError("内容编号无效")
+        result = channel_publishing.public_catalog(data.get("id") if detail else None, data.get("page", 1))
+        if result is None:
+            return jsonify({"error": "内容不存在或已下架"}), 404
+        response = jsonify(result)
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 400
+    except pymysql.MySQLError:
+        import api_server
+        api_server.logger.exception("Channel content unavailable")
+        return jsonify({"error": "内容专区暂不可用，请稍后重试"}), 503
+
+
 # Public read actions migrated out of api_server.webhook; other actions stay in webhook().
 PUBLIC_READ_HANDLERS = {
     "tenant_config": _tenant_config,
@@ -186,6 +210,8 @@ PUBLIC_READ_HANDLERS = {
     "get_check_alert": lambda data: _check_alerts_read(data, detail=True),
     "get_model_photos": lambda data: _model_photos_read(data, detail=False),
     "get_model_photo": lambda data: _model_photos_read(data, detail=True),
+    "get_published_posts": lambda data: _channel_published_read(data, detail=False),
+    "get_published_post": lambda data: _channel_published_read(data, detail=True),
 }
 
 

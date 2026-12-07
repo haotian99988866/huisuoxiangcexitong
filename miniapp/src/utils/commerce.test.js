@@ -8,7 +8,7 @@ test('navigation groups old and new deep links under the right main destination'
   for (const path of [
     '/media', '/movies', '/movies/12', '/music', '/music/12',
     '/announcements', '/announcements/12', '/services', '/membership',
-    '/phone-topup', '/short-dramas', '/subscriptions', '/model-photos', '/model-photos/12',
+    '/phone-topup', '/short-dramas', '/subscriptions', '/model-photos', '/model-photos/12', '/channel-posts', '/channel-posts/123',
   ]) assert.equal(navigationSection(path), 'personal')
   for (const path of ['/personal', '/recharge', '/orders', '/orders/abc', '/wallet-history', '/admin']) {
     assert.equal(navigationSection(path), 'personal')

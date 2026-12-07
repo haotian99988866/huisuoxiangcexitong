@@ -122,6 +122,11 @@ try {
     } else {
         Write-Host 'Personal finance bot is not configured; skipping it.'
     }
+    $publishTokenInFile = Select-String -Path (Join-Path $botDirectory '.env') `
+        -Pattern '^\s*CHANNEL_PUBLISH_BOT_TOKEN\s*=\s*\S+' -Quiet -ErrorAction SilentlyContinue
+    if ($env:CHANNEL_PUBLISH_BOT_TOKEN -or $publishTokenInFile) {
+        & (Join-Path $PSScriptRoot 'start-channel-publish.ps1')
+    }
     Start-ServiceProcess $node 'vite[\\/].*preview|vite\.js"?\s+preview' `
         'node_modules\vite\bin\vite.js preview' $appDirectory 'preview'
     Wait-Endpoint 'http://127.0.0.1:4173/' $false

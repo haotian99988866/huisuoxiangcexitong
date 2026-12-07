@@ -1,0 +1,79 @@
+.channel-admin { display: grid; gap: 10px; padding: 12px; color: #302b23; }
+.channel-admin h2, .channel-admin h3, .channel-admin h4, .channel-admin p { margin: 0; }
+.channel-admin h3 { font-size: 16px; }
+.channel-admin-header { display: grid; gap: 4px; }
+.channel-admin-header > span { color: #8c6b36; font-size: 12px; font-weight: 700; }
+.channel-admin-header p, .channel-status > p { color: #736a5c; font-size: 13px; line-height: 1.6; }
+.channel-admin-card, .channel-editor, .channel-preview, .channel-status {
+  display: grid; gap: 14px; padding: 16px; border: 1px solid #e8e1d5; border-radius: 14px; background: #fff;
+}
+.channel-admin label { display: grid; gap: 8px; }
+.channel-admin input:not([type="checkbox"]):not([type="file"]), .channel-admin textarea, .channel-admin select {
+  width: 100%; box-sizing: border-box; padding: 10px 12px; font-size: 16px; border: 1px solid #d6cec1; border-radius: 9px; background: #fff; color: inherit;
+}
+.channel-admin textarea { resize: vertical; }
+.channel-admin-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.channel-toolbar { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.admin-console .channel-admin .channel-toolbar button { min-width: 0; min-height: 44px; padding: 8px 3px; font-size: 14px; white-space: nowrap; }
+.channel-editor-actions { position: sticky; bottom: var(--app-dock-height, 64px); z-index: 5; margin: 0 -8px -8px; padding: 8px; background: #fff; border: 1px solid #e8e1d5; border-radius: 10px; box-shadow: 0 -4px 14px #302b2310; }
+.channel-editor-actions button { flex: 1; }
+.channel-editor-actions small { flex-basis: 100%; }
+.channel-editor-actions .admin-error { flex-basis: 100%; font-size: 12px; }
+.channel-admin button, .channel-upload { min-height: 44px; padding: 8px 13px; border: 1px solid #d6cec1; border-radius: 9px; background: #fff; color: inherit; cursor: pointer; }
+.channel-admin button.channel-primary { border-color: #9c7942; background: #9c7942; color: #fff; font-weight: 700; }
+.channel-admin button:disabled { opacity: .5; cursor: not-allowed; }
+.channel-step { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: #f2e8d5; color: #80602d; font-size: 13px; }
+.channel-admin small { display: block; color: #736a5c; font-size: 12px; line-height: 1.5; }
+.channel-media { display: grid; gap: 8px; }
+.channel-media strong span { color: #8c6b36; }
+.channel-media ul, .channel-jobs { display: grid; gap: 8px; list-style: none; padding: 0; margin: 0; }
+.channel-media li, .channel-jobs li { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 9px; background: #f8f6f1; }
+.channel-media li .channel-photo-button, .channel-video-placeholder, .channel-photo-pending { width: 82px; height: 82px; flex: 0 0 82px; border-radius: 8px; background: #eee8dd; }
+.admin-console .channel-admin .channel-photo-button { padding: 0; overflow: hidden; }
+.channel-photo-button img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.channel-photo-viewer { position: fixed; inset: 0; z-index: 1200; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 16px; background: #171410ee; }
+.channel-photo-viewer img { max-width: 100%; max-height: 85dvh; object-fit: contain; }
+.admin-console .channel-admin .channel-photo-viewer button { position: absolute; top: max(16px, env(safe-area-inset-top)); right: 16px; color: #302b23; background: #fff; }
+.channel-video-placeholder, .channel-photo-pending { display: grid; place-content: center; text-align: center; color: #755a31; font-size: 13px; }
+.channel-photo-pending { height: auto; min-height: 82px; overflow-wrap: anywhere; }
+.channel-photo-pending button { font-size: 12px; }
+.channel-media-detail { min-width: 0; display: grid; justify-items: start; gap: 4px; }
+.channel-media-label { color: #755a31; font-size: 13px; font-weight: 700; }
+.channel-upload { display: inline-flex !important; align-items: center; justify-content: center; width: fit-content; position: relative; overflow: hidden; color: #775a2e; }
+.channel-upload input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.channel-upload:focus-within { outline: 2px solid #9c7942; outline-offset: 2px; }
+.channel-admin fieldset { display: grid; gap: 8px; margin: 0; padding: 12px; border: 1px solid #e8e1d5; border-radius: 10px; }
+.channel-admin fieldset legend { font-weight: 700; padding: 0 4px; }
+.channel-target-summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: #736a5c; font-size: 13px; }
+.channel-target-summary strong { color: #755a31; }
+.channel-selected { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 12px; }
+.admin-console .channel-admin .channel-selected button { min-height: 36px; padding: 5px 8px; background: #f8f0df; color: #65491f; font-size: 12px; }
+.admin-console .channel-admin .channel-target-summary button { min-height: 44px; padding: 6px 10px; border: 0; background: transparent; color: #755a31; font-size: 13px; }
+.admin-console .channel-admin .channel-target-search { display: grid; gap: 4px; margin: 0; color: #736a5c; font-size: 12px; }
+.admin-console .channel-admin .channel-target-search input { margin: 0; background: #fff; }
+.channel-target-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.admin-console .channel-admin .channel-target-grid label { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 48px; margin: 0; padding: 8px; box-sizing: border-box; border: 1px solid #e8e1d5; border-radius: 9px; background: #faf8f3; font-size: 13px; line-height: 1.4; cursor: pointer; overflow-wrap: anywhere; }
+.admin-console .channel-admin .channel-target-grid label.is-selected { border-color: #9c7942; background: #f8f0df; color: #65491f; }
+.channel-target-grid input { width: 18px; height: 18px; margin: 0; flex: 0 0 18px; accent-color: #9c7942; }
+.channel-target-grid input:focus-visible { outline: 2px solid #755a31; outline-offset: 3px; }
+.channel-info, .channel-warning { padding: 10px 12px; border-radius: 9px; background: #f8f2e5; color: #705327; font-size: 13px; line-height: 1.6; }
+.channel-preview-block { display: grid; gap: 8px; padding: 12px; border: 1px solid #eee6d8; border-radius: 10px; background: #faf8f3; }
+.channel-preview-block strong { color: #80602d; font-size: 13px; }
+.channel-preview-block p { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
+.channel-preview > p { line-height: 1.6; font-size: 13px; }
+.channel-jobs li { display: grid; overflow-wrap: anywhere; }
+.channel-job-groups { display: grid; gap: 8px; }
+.channel-job-groups details { padding: 10px; border: 1px solid #eee6d8; border-radius: 9px; }
+.channel-job-groups summary { display: grid; gap: 4px; cursor: pointer; }
+.channel-job-groups summary span { color: #736a5c; font-size: 12px; }
+.channel-job-groups .channel-jobs { margin-top: 8px; }
+.channel-jobs li > div { display: flex; align-items: start; justify-content: space-between; gap: 8px; }
+.channel-job-state { flex-shrink: 0; padding: 4px 8px; border-radius: 999px; background: #eeeae2; color: #615a50; font-size: 12px; font-weight: 700; }
+.channel-job-pending, .channel-job-sending { background: #e8eff9; color: #365b89; }
+.channel-job-sent { background: #e4f3e8; color: #28643a; }
+.channel-job-failed, .channel-job-uncertain { background: #fbe9df; color: #a14c28; }
+.channel-jobs button { justify-self: start; }
+@media (max-width: 360px) {
+  .channel-admin { padding: 12px; }
+  .channel-admin-card, .channel-editor, .channel-preview, .channel-status { padding: 12px; }
+}

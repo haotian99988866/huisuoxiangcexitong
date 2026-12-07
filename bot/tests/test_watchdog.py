@@ -13,6 +13,11 @@ from deploy import watchdog
 
 
 class WatchdogTests(unittest.TestCase):
+    def setUp(self):
+        configured = patch.object(watchdog, "publish_bot_configured", return_value=False)
+        configured.start()
+        self.addCleanup(configured.stop)
+
     def test_inventory_includes_relative_preview_using_listening_process_id(self):
         row = {
             "ProcessId": 15752,
@@ -83,6 +88,17 @@ class WatchdogTests(unittest.TestCase):
             watchdog.recover_missing(roles)
         command = run.call_args.args[0]
         self.assertEqual(command[4:], ["-File", str(watchdog.START_CHANNEL_SYNC)])
+
+    def test_publishing_bot_is_monitored_and_restarted_only_when_configured(self):
+        probes = {"api_http": True, "preview_http": True, "public_site": True, "public_api": True}
+        with patch.object(watchdog, "publish_bot_configured", return_value=True):
+            roles, _, issues = watchdog.collect_status([], probes)
+        self.assertFalse(roles["channel_publish"])
+        self.assertIn("channel_publish", issues)
+        roles = {role: True for role in watchdog.EXPECTED_ROLES} | {"channel_publish": False}
+        with patch.object(watchdog, "run_recovery_script", return_value=0) as start:
+            self.assertEqual(watchdog.recover_missing(roles), ["频道发布机器人"])
+        start.assert_called_once_with(watchdog.START_CHANNEL_PUBLISH, 30)
 
     def test_incident_alerts_are_deduplicated_repeated_and_recovered(self):
         with tempfile.TemporaryDirectory() as directory:

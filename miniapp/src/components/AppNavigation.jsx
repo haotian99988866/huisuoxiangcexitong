@@ -15,7 +15,7 @@ export default function AppNavigation({ children }) {
   const location = useLocation()
   const player = useMusic()
   const section = navigationSection(location.pathname)
-  const servicesActive = /^\/(?:services|model-photos)(?:\/|$)/.test(location.pathname)
+  const servicesActive = /^\/(?:services|model-photos|channel-posts)(?:\/|$)/.test(location.pathname)
   const [fullscreen, setFullscreen] = useState(false)
   const lastVenue = useRef(2)
   const lastClubVenue = useRef(4)

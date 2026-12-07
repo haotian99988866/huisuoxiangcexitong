@@ -74,6 +74,8 @@ CORS(
         r"/member-deposit": {"origins": cors_origins},
         r"/admin-hotel-save": {"origins": cors_origins},
         r"/admin-venue-recommendation-save": {"origins": cors_origins},
+        r"/admin-channel-publish-upload": {"origins": cors_origins},
+        r"/channel-publish-photos/*": {"origins": cors_origins},
         r"/venue-recommendation-images/*": {"origins": cors_origins},
         r"/hotel-images/*": {"origins": cors_origins},
         r"/photos/*": {"origins": cors_origins},
@@ -143,6 +145,8 @@ def tenant_context():
         request.max_content_length = 21 * 1024 * 1024
     if request.path in {"/member-deposit", "/admin-hotel-save"}:
         request.max_content_length = 6 * 1024 * 1024
+    if request.path == "/admin-channel-publish-upload":
+        request.max_content_length = 51 * 1024 * 1024
     if request.method == "OPTIONS":
         return None
     header, query = request.headers.get("X-Tenant"), request.args.get("tenant")
@@ -433,6 +437,28 @@ def _telegram_image(file_id):
     return response.make_conditional(request)
 
 
+@app.get("/channel-publish-photos/<post_id>/<media_id>")
+def channel_publish_photo(post_id, media_id):
+    if g.tenant is not None:
+        return jsonify({"error": "此租户入口未开放内容专区"}), 403
+    import channel_publishing
+    try:
+        path = channel_publishing.public_photo(post_id, media_id)
+        if path is None:
+            return jsonify({"error": "图片不存在或内容已下架"}), 404
+        response = send_file(path, conditional=True, max_age=300)
+    except ValueError:
+        return jsonify({"error": "图片编号无效"}), 400
+    except FileNotFoundError:
+        return jsonify({"error": "图片正在准备或暂不可用，请稍后重试"}), 503
+    except (OSError, RuntimeError, pymysql.MySQLError) as error:
+        logger.error("频道内容图片不可用：%s", type(error).__name__)
+        return jsonify({"error": "图片暂不可用，请稍后重试"}), 503
+    response.headers["Cache-Control"] = "private, max-age=300"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
 MEDIA_CONTENT_TYPES = {
     ".jpg": "image/jpeg",
     ".jpeg": "image/jpeg",
@@ -557,6 +583,7 @@ def price_download_file(token):
 @app.post("/admin-hotel-save")
 @app.post("/admin-delivery-upload")
 @app.post("/admin-venue-recommendation-save")
+@app.post("/admin-channel-publish-upload")
 def webhook():
     from api.webhook import parse_webhook_payload, try_public_read_handlers
 
@@ -571,11 +598,16 @@ def webhook():
     hotel_upload = parsed["hotel_upload"]
     delivery_upload = parsed["delivery_upload"]
     recommendation_upload = parsed["recommendation_upload"]
+    publish_upload = parsed["publish_upload"]
     if action in {"admin_dashboard", "admin_tenant_save", "admin_deposits", "admin_deposit_proof", "admin_deposit_review",
                   "admin_credited_customers",
                   "admin_hotels", "admin_hotel_save", "admin_hotel_image",
                   "admin_venue_recommendations", "admin_venue_recommendation_image", "admin_venue_recommendation_save",
                   "admin_operations_health",
+                  "admin_channel_publish_drafts", "admin_channel_publish_create",
+                  "admin_channel_publish_upload", "admin_channel_publish_confirm", "admin_channel_publish_jobs",
+                  "admin_channel_publish_save", "admin_channel_publish_remove", "admin_channel_publish_preview",
+                  "admin_channel_publish_retry", "admin_channel_publish_photo",
                   "admin_stars", "admin_stars_invoice", "admin_analytics", "admin_analytics_customer",
                   "admin_staff", "admin_staff_replace", "admin_staff_management", "admin_staff_management_save",
                   "admin_staff_detail", "admin_staff_description", "admin_staff_delete",
@@ -623,6 +655,49 @@ def webhook():
         if local_debug:
             logger.warning("Local admin debug request: %s (audit actor -1)", action)
         try:
+            if action.startswith("admin_channel_publish_"):
+                import channel_publishing
+                if action == "admin_channel_publish_drafts":
+                    result = channel_publishing.draft_list(user["id"])
+                elif action == "admin_channel_publish_create":
+                    result = channel_publishing.create_draft(user["id"])
+                elif action == "admin_channel_publish_jobs":
+                    result = channel_publishing.admin_jobs(user["id"])
+                elif action == "admin_channel_publish_confirm":
+                    result = channel_publishing.publish(data, user["id"])
+                elif action == "admin_channel_publish_preview":
+                    result = channel_publishing.preview_publish(data, user["id"])
+                elif action == "admin_channel_publish_save":
+                    result = channel_publishing.save_draft(data, user["id"])
+                elif action == "admin_channel_publish_remove":
+                    result = channel_publishing.remove_upload(data, user["id"])
+                elif action == "admin_channel_publish_retry":
+                    result = channel_publishing.retry_job(data, user["id"])
+                elif action == "admin_channel_publish_photo":
+                    try:
+                        path = channel_publishing.draft_photo(data.get("id"), data.get("media_id"), user["id"])
+                        if path is None:
+                            return jsonify({"error": "照片正在准备，请稍后重试"}), 503
+                        response = send_file(path, conditional=False, max_age=0)
+                    except (OSError, RuntimeError) as error:
+                        logger.error("草稿照片不可用：%s", type(error).__name__)
+                        return jsonify({"error": "草稿照片暂不可用，请检查媒体文件或稍后重试"}), 503
+                    response.headers["Cache-Control"] = "private, no-store"
+                    response.headers["X-Content-Type-Options"] = "nosniff"
+                    return response
+                elif action == "admin_channel_publish_upload" and publish_upload:
+                    uploaded = request.files.get("media")
+                    if not uploaded:
+                        raise ValueError("请选择媒体文件")
+                    result = channel_publishing.add_upload(
+                        data.get("id"), user["id"],
+                        uploaded.read(channel_publishing.MAX_VIDEO + 1), uploaded.filename,
+                    )
+                else:
+                    raise ValueError("请使用媒体上传入口")
+                response = jsonify(result)
+                response.headers["Cache-Control"] = "private, no-store"
+                return response
             if action == "admin_price_download":
                 from price_download import create
                 response = jsonify({"token": create(data.get("content"))})
@@ -1665,6 +1740,8 @@ if __name__ == "__main__":
     adult_catalog.ensure_tables()
     import model_photos
     model_photos.ensure_tables()
+    import channel_publishing
+    channel_publishing.ensure_tables()
     ensure_music_tables()
     announcements.ensure_tables()
     hotels.ensure_tables()

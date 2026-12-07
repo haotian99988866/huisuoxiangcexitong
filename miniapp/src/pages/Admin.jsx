@@ -14,6 +14,7 @@ import OperationsHealth from '../components/OperationsHealth'
 import CouponAdminOverview from '../components/CouponAdminOverview'
 import PriceAdmin from '../components/PriceAdmin'
 import MusicDialog from '../components/MusicDialog'
+import ChannelPublishAdmin from '../components/ChannelPublishAdmin'
 import './Membership.css'
 import './Admin.css'
 
@@ -233,12 +234,13 @@ export default function Admin() {
           <button key={key} type="button" aria-pressed={section === key} disabled={saving}
             onClick={() => setSection(key)}>{label}</button>)}
         <label className="admin-more"><span className="music-sr-only">其他管理功能</span>
-          <select aria-label="其他管理功能" disabled={saving} value={['deposits', 'credited', 'hotels', 'recommendations', 'tenants', 'operations', 'coupons', 'prices', 'finance'].includes(section) ? section : ''}
+          <select aria-label="其他管理功能" disabled={saving} value={['deposits', 'credited', 'hotels', 'recommendations', 'tenants', 'operations', 'coupons', 'prices', 'finance', 'channel-publish'].includes(section) ? section : ''}
             onChange={event => {
               if (event.target.value === 'finance') navigate('/personal-finance?from=admin')
               else if (event.target.value) setSection(event.target.value)
             }}>
             <option value="">更多管理</option>
+            <option value="channel-publish">频道内容发布</option>
             <option value="deposits">充值复核（{data.counts.pending_deposits}待核）</option>
             <option value="credited">已充值用户</option>
             <option value="hotels">酒店推荐管理</option>
@@ -262,6 +264,7 @@ export default function Admin() {
       {!data && !loading && !error && <p>暂无管理数据</p>}
       {data && <>
         {section === 'analytics' && <CustomerAnalytics />}
+        {section === 'channel-publish' && <ChannelPublishAdmin />}
         {section === 'customers' && <CustomerRecords key={initialCustomerId || 'directory'} initialUserId={initialCustomerId} />}
         {section === 'staff' && <StaffAdmin venues={data.venues} />}
         {section === 'credited' && <CreditedCustomers />}

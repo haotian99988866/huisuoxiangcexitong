@@ -11,7 +11,7 @@ import sys
 import time
 
 import requests
-from dotenv import load_dotenv
+from dotenv import dotenv_values, load_dotenv
 
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
 
@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BOT = ROOT / "bot"
 START_LOCAL = ROOT / "deploy" / "start-local.ps1"
 START_CHANNEL_SYNC = ROOT / "deploy" / "start-channel-sync.ps1"
+START_CHANNEL_PUBLISH = ROOT / "deploy" / "start-channel-publish.ps1"
 PYTHON = ROOT / "bot" / "venv" / "Scripts" / "python.exe"
 TASK_NAME = "HuisuoLocalWatchdog"
 REPEAT_ALERT_SECONDS = 30 * 60
@@ -165,7 +166,14 @@ def probe_services():
 
 
 def collect_status(processes=None, probes=None):
-    roles = classify_processes(process_inventory() if processes is None else processes)
+    rows = process_inventory() if processes is None else processes
+    roles = classify_processes(rows)
+    if publish_bot_configured():
+        roles["channel_publish"] = any(
+            row.get("Name", "").casefold() in {"python.exe", "pythonw.exe"}
+            and "channel_publish_bot.py" in row.get("CommandLine", "").casefold()
+            for row in rows
+        )
     probes = probe_services() if probes is None else probes
     issues = {
         role: "进程未运行"
@@ -184,6 +192,11 @@ def collect_status(processes=None, probes=None):
         if not healthy
     })
     return roles, probes, issues
+
+
+def publish_bot_configured():
+    return bool(os.environ.get("CHANNEL_PUBLISH_BOT_TOKEN") or
+                dotenv_values(BOT / ".env").get("CHANNEL_PUBLISH_BOT_TOKEN"))
 
 
 def run_recovery_script(path, timeout):
@@ -216,6 +229,12 @@ def recover_missing(roles, dry_run=False, logger=None):
             code = run_recovery_script(START_CHANNEL_SYNC, 150)
             if code and logger:
                 logger.error("Channel sync startup script failed with exit code %s", code)
+    if roles.get("channel_publish") is False:
+        recovered_attempts.append("频道发布机器人")
+        if not dry_run:
+            code = run_recovery_script(START_CHANNEL_PUBLISH, 30)
+            if code and logger:
+                logger.error("Channel publishing startup failed with exit code %s", code)
     return recovered_attempts
 
 

@@ -24,7 +24,7 @@ export default function Services() {
         ['music', '音乐', '/music'],
       ]],
       ['生活服务', [['hotels', '酒店', '/hotels'], ...serviceFeeds.map(item => [item.icon, item.label, item.path])]],
-      ['资讯提醒', [['news', '东南亚大事件', '/announcements'], ...(!isTenantEntry() ? [['location', '查车/查护照', '/check-alerts']] : []), ['subscriptions', '消息订阅', '/subscriptions']]],
+      ['资讯提醒', [['news', '东南亚大事件', '/announcements'], ...(!isTenantEntry() ? [['news', '内容专区', '/channel-posts'], ['location', '查车/查护照', '/check-alerts']] : []), ['subscriptions', '消息订阅', '/subscriptions']]],
       ['充值服务', [['membership', 'Telegram会员', '/membership'], ['phone', '柬埔寨话费', '/phone-topup']]],
     ].map(([title, items]) => <section key={title} className="service-group" aria-label={title}>
       <h2>{title}</h2>

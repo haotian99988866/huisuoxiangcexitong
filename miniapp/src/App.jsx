@@ -19,6 +19,7 @@ import Hotels from './pages/Hotels'
 import Orders from './pages/Orders'
 import WalletHistory from './pages/WalletHistory'
 import Consumption from './pages/Consumption'
+import ChannelPosts from './pages/ChannelPosts'
 import ContactProfileNotice from './components/ContactProfileNotice'
 import AppNavigation from './components/AppNavigation'
 import MusicPlayer from './components/MusicPlayer'
@@ -44,6 +45,10 @@ function StartParamRedirect() {
     }
     if (/^playlist_[0-9a-f]{32}$/.test(param || '')) {
       navigate(`/music?playlist=${param.slice(9)}`, { replace: true })
+      return
+    }
+    if (/^post_[0-9a-f]{32}$/.test(param || '')) {
+      navigate(`/channel-posts/${param.slice(5)}`, { replace: true })
       return
     }
     const staffMatch = /^staff_(1|2|4|5|6)_([1-9]\d{0,15})$/.exec(param || '')
@@ -105,6 +110,8 @@ function Content() {
         <Route path="/music" element={<Music />} />
         <Route path="/announcements" element={<Announcements />} />
         <Route path="/announcements/:id" element={<Announcements />} />
+        <Route path="/channel-posts" element={isTenantEntry() ? <Navigate to="/services" replace /> : <ChannelPosts />} />
+        <Route path="/channel-posts/:id" element={isTenantEntry() ? <Navigate to="/services" replace /> : <ChannelPosts />} />
         {/* 旧详情路由并入首页状态流，避免两套 UI */}
         <Route path="/venue/:id" element={<Navigate to="/" replace />} />
         <Route path="/venue/:venue_id/technicians" element={<Navigate to="/" replace />} />

@@ -1,0 +1,28 @@
+.channel-posts { padding: 0 16px 90px; max-width: 760px; margin: auto; }
+.channel-posts > .account-module-header > header { min-height: 52px; display: flex; align-items: center; gap: 16px; }
+.channel-posts > .account-module-header > header a { min-width: 44px; min-height: 44px; display: grid; place-items: center; color: inherit; text-decoration: none; font-size: 24px; }
+.channel-posts h1 { font-size: 20px; margin: 0; }
+.channel-post-list { display: grid; gap: 12px; }
+.channel-post-list a, .channel-post-detail, .channel-posts-empty { display: block; padding: 16px; border: 1px solid #e7e1d5; border-radius: 12px; color: inherit; text-decoration: none; background: #fff; overflow-wrap: anywhere; }
+.channel-post-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; color: #777063; font-size: 12px; }
+.channel-post-meta span { padding: 4px 8px; border-radius: 999px; background: #f5efe3; color: #80602d; }
+.channel-post-list h2, .channel-post-detail h2 { font-size: 18px; margin: 0 0 10px; }
+.channel-post-list p { color: #665f53; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; line-height: 1.6; margin: 0 0 12px; }
+.channel-post-more { color: #80683a; font-size: 13px; font-weight: 700; }
+.channel-post-cover { height: 190px; overflow: hidden; border-radius: 8px; margin-bottom: 12px; background: #f5efe3; }
+.channel-post-cover img { width: 100%; height: 100%; object-fit: cover; }
+.channel-post-photos { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 16px; }
+.channel-posts .channel-post-photo { padding: 0; min-width: 0; aspect-ratio: 1; overflow: hidden; border: 0; background: #f5efe3; }
+.channel-post-photo img { width: 100%; height: 100%; object-fit: cover; }
+.channel-post-photo-unavailable { min-height: 90px; display: grid; place-items: center; gap: 6px; padding: 10px; margin-bottom: 12px; border-radius: 8px; background: #f5efe3; color: #736a5c; font-size: 13px; text-align: center; }
+.channel-post-detail > p { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7; }
+.channel-post-cta { display: grid; gap: 10px; margin-top: 20px; padding: 14px; border-radius: 10px; background: #f8f3e9; }
+.channel-post-cta p { margin: 0; color: #736a5c; font-size: 13px; line-height: 1.5; }
+.channel-post-cta button, .channel-post-photo-unavailable button, .channel-posts-state button { min-height: 44px; padding: 8px 14px; border: 1px solid #c9c4b9; border-radius: 8px; background: #fff; color: inherit; }
+.channel-posts .channel-post-cta button { border-color: #9c7942; background: #9c7942; color: #fff; font-weight: 700; }
+.channel-post-pending { padding: 12px; border-radius: 9px; background: #f8f3e9; color: #705327; font-size: 13px; }
+.channel-posts-empty { display: grid; justify-items: center; gap: 12px; padding: 28px 16px; text-align: center; }
+.channel-posts-empty p { margin: 0; color: #736a5c; font-size: 13px; }
+.channel-posts-empty a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; border: 1px solid #d6cec1; border-radius: 8px; color: #775a2e; text-decoration: none; }
+.channel-posts-state { padding: 16px 0; }
+.channel-posts-state button { margin-left: 12px; }
