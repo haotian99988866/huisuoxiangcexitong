@@ -35,7 +35,8 @@ def member(rows=None, **changes):
 class DeliveryCustomerDutyTests(unittest.TestCase):
     def test_only_public_adult_active_authorized_delivery_identity_is_eligible(self):
         self.assertTrue(delivery.eligible(member()))
-        for value in (member([media(age=None)]), member([media(age=17)]),
+        self.assertTrue(delivery.eligible(member([media(age=None)])))
+        for value in (member([media(age=17)]),
                       member(deleted_at=START), member(merged_into_id=13),
                       member(consent_status="withdrawn"), member(venue_id=1), member([])):
             with self.subTest(member=value):
@@ -44,7 +45,8 @@ class DeliveryCustomerDutyTests(unittest.TestCase):
     def test_night_photo_only_after_subscription_and_window_boundaries(self):
         subscription = START + timedelta(hours=1)
         self.assertEqual(delivery.published_at(member(), START, END, subscription), START + timedelta(hours=2))
-        for rows in ([media(kind="video")], [media(age=None)], [media(age=17)],
+        self.assertEqual(delivery.published_at(member([media(age=None)]), START, END, subscription), START + timedelta(hours=2))
+        for rows in ([media(kind="video")], [media(age=17)],
                      [media(created_at=START - timedelta(seconds=1))],
                      [media(created_at=END)], [media(created_at=subscription)]):
             with self.subTest(rows=rows):
@@ -70,12 +72,15 @@ class DeliveryCustomerDutyTests(unittest.TestCase):
         ])
         self.assertEqual(delivery.published_at(profile, START, END), START + timedelta(hours=2))
 
-    def test_hidden_duplicate_album_videos_still_require_adult_age_and_category(self):
-        for age in (None, 17):
-            rows = [media(3, image_hash="1234567890abcdef"),
-                    media(2, kind="video", age=age, media_group_id="archive"),
-                    media(1, age=age, image_hash="1234567890abcdef", media_group_id="archive")]
-            self.assertEqual(public_person_media(rows), [{"id": 3, "type": "photo"}])
+    def test_underage_duplicate_album_remains_hidden_and_category_is_respected(self):
+        rows = [media(3, image_hash="1234567890abcdef"),
+                media(2, kind="video", age=17, media_group_id="archive"),
+                media(1, age=17, image_hash="1234567890abcdef", media_group_id="archive")]
+        self.assertEqual(public_person_media(rows), [])
+        rows = [media(3, kind="video", age=None, media_group_id="new"),
+                media(2, age=None, image_hash="1234567890abcdef", media_group_id="new"),
+                media(1, age=17, image_hash="1234567890abcdef")]
+        self.assertEqual(public_person_media(rows), [])
         rows = [media(3, image_hash="1234567890abcdef"),
                 media(2, kind="video", media_group_id="archive"),
                 media(1, image_hash="1234567890abcdef", media_group_id="archive")]
@@ -96,7 +101,7 @@ class DeliveryCustomerDutyTests(unittest.TestCase):
             [{"person_id": 12, "enabled": True, "revision": 4}],
         ]
         result = delivery.catalog_status(7, 99)
-        self.assertEqual(set(result["states"]), {"12", "14"})
+        self.assertEqual(set(result["states"]), {"12", "13", "14"})
         self.assertTrue(result["states"]["12"]["subscribed"])
         self.assertEqual(result["states"]["12"]["revision"], 4)
         self.assertEqual(result["states"]["12"]["cover"], 1)

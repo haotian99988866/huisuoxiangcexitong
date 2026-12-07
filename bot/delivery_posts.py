@@ -1,4 +1,4 @@
-"""Shared public delivery media grouping, deduplication and adult filtering."""
+"""Shared public delivery media grouping and deduplication."""
 from image_hash import ImageDeduper
 
 MIN_AGE = 18
@@ -68,7 +68,7 @@ def _post_key(post):
     return ("o", ocr, len(post["media"])) if len(ocr) >= 12 else None
 
 
-def dedupe_posts(posts):
+def dedupe_posts(posts, *, representatives=None):
     seen = {}
     images = ImageDeduper()
     kept_by_id = {}
@@ -87,9 +87,10 @@ def dedupe_posts(posts):
                 seen[key] = post
         post.pop("_ocr", None)
         post.pop("_hashes", None)
+        if representatives is not None:
+            representatives[id(post)] = original if original is not None else post
         if original is not None:
-            if original.get("age") is None:
-                original["age"] = post.get("age")
+            original["age"] = _min_age(original.get("age"), post.get("age"))
             continue
         kept_by_id[own] = post
         unique.append(post)
@@ -104,19 +105,23 @@ def _min_age(current, new):
     return min(current, new)
 
 
-def filter_adult_posts(posts):
-    return [post for post in posts if post.get("age") is not None and post["age"] >= MIN_AGE]
+def filter_delivery_posts(posts):
+    return [post for post in posts if post.get("age") is None or post["age"] >= MIN_AGE]
 
 
 def public_person_media(rows, categories=None, category=None):
     albums = build_delivery_posts(rows, categories, deduplicate=False)
-    posts = filter_adult_posts(dedupe_posts([dict(post) for post in albums]))
+    copies = [dict(post) for post in albums]
+    representatives = {}
+    posts = filter_delivery_posts(dedupe_posts(copies, representatives=representatives))
     if category:
         posts = [post for post in posts if post.get("category") in (None, category)]
     media = [item for post in posts for item in post["media"]]
     seen = {item["id"] for item in media}
-    # A duplicate cover must not hide the original adult album's videos.
-    for album in filter_adult_posts(albums):
+    # A duplicate cover must not hide the original permitted album's videos.
+    for album, copy in zip(albums, copies):
+        if not filter_delivery_posts([representatives[id(copy)]]):
+            continue
         if category and album.get("category") not in (None, category):
             continue
         for item in album["media"]:

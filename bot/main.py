@@ -96,7 +96,7 @@ from relay import (
     touch_user,
     user_summary,
 )
-from delivery_age import extract_age, ocr_image_text
+from delivery_age import extract_age
 import venue_content_monitor
 import coupon_campaign
 
@@ -1382,18 +1382,14 @@ def save_delivery_media(message):
             image_bytes = bot.download_file(bot.get_file(file_id).file_path)
             download_ms = round((time.monotonic() - download_started) * 1000)
             image_hash = compute_hash(image_bytes)
-            ocr_started = time.monotonic()
-            ocr_text = ocr_image_text(image_bytes)
-            ocr_ms = round((time.monotonic() - ocr_started) * 1000)
-            age = extract_age(message.caption, ocr_text)
         except Exception as exc:
             logger.exception(
-                "外送照片 OCR 失败 venue=%s msg=%s err=%s",
+                "外送照片指纹处理失败 venue=%s msg=%s err=%s",
                 venue_config["venue_name"],
                 message.message_id,
                 type(exc).__name__,
             )
-            print(f"⚠️ 外送照片识别失败: {type(exc).__name__}")
+            print(f"⚠️ 外送照片指纹处理失败: {type(exc).__name__}")
     conn = get_conn()
     try:
         with conn.cursor() as cur:
@@ -1406,11 +1402,16 @@ def save_delivery_media(message):
                      media_type, file_id, caption, ocr_text, age, image_hash, archive_only)
                 VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 ON DUPLICATE KEY UPDATE
+                    ocr_text = IF(file_id = VALUES(file_id), ocr_text, VALUES(ocr_text)),
+                    age = CASE
+                        WHEN file_id <> VALUES(file_id) THEN VALUES(age)
+                        WHEN age IS NULL THEN VALUES(age)
+                        WHEN VALUES(age) IS NULL THEN age
+                        ELSE LEAST(age, VALUES(age))
+                    END,
                     file_id = VALUES(file_id),
                     media_group_id = VALUES(media_group_id),
                     caption = VALUES(caption),
-                    ocr_text = VALUES(ocr_text),
-                    age = VALUES(age),
                     image_hash = VALUES(image_hash)
                 """,
                 (

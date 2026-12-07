@@ -21,7 +21,7 @@ from telebot import apihelper
 from urllib.parse import quote, urlsplit
 
 from delivery_posts import (
-    build_delivery_posts, filter_adult_posts, public_person_media, attendance_publication,
+    build_delivery_posts, filter_delivery_posts, public_person_media, attendance_publication,
 )
 from delivery_age import extract_work_no, parse_price_table, price_for_work_no
 from image_hash import ImageDeduper, ensure_columns as ensure_image_hash_columns
@@ -1419,7 +1419,7 @@ def webhook():
                             delivery_rows, posts, apple_price_tables(delivery_rows)
                         )
                     venue["delivery_posts"] = (
-                        filter_adult_posts(posts) if shift_name == "晚班" else []
+                        filter_delivery_posts(posts) if shift_name == "晚班" else []
                     )
                     attach_delivery_archive_media(venue["id"], delivery_rows, venue["delivery_posts"])
                 if venue["id"] in SHIFT_VENUE_IDS:

@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from api_server import build_delivery_posts, filter_adult_posts
+from api_server import build_delivery_posts, filter_delivery_posts
 from delivery_age import extract_age, ocr_image_data, ocr_image_text
 
 
@@ -46,20 +46,25 @@ class ExtractAgeTest(unittest.TestCase):
 
 
 class AdultFilterTest(unittest.TestCase):
-    def test_hides_under_18_and_unknown(self):
+    def test_hides_under_18_but_allows_unknown(self):
         rows = [row(4, 17), row(3, None), row(2, 18), row(1, 25)]
-        posts = filter_adult_posts(build_delivery_posts(rows))
-        self.assertEqual([p["age"] for p in posts], [18, 25])
+        posts = filter_delivery_posts(build_delivery_posts(rows))
+        self.assertEqual([p["age"] for p in posts], [None, 18, 25])
 
     def test_album_uses_minimum_age(self):
         rows = [row(2, 17, "g1"), row(1, 25, "g1", caption="介绍")]
-        self.assertEqual(filter_adult_posts(build_delivery_posts(rows)), [])
+        self.assertEqual(filter_delivery_posts(build_delivery_posts(rows)), [])
 
     def test_photo_and_video_group_takes_photo_age(self):
         rows = [row(2, None, "g1", "video"), row(1, 22, "g1")]
-        posts = filter_adult_posts(build_delivery_posts(rows))
+        posts = filter_delivery_posts(build_delivery_posts(rows))
         self.assertEqual(len(posts), 1)
         self.assertEqual(len(posts[0]["media"]), 2)
+
+    def test_duplicate_underage_flag_cannot_be_hidden_by_unknown_or_adult(self):
+        for age in (None, 23):
+            rows = [row(2, age, caption="同一内容"), row(1, 17, caption="同一内容")]
+            self.assertEqual(filter_delivery_posts(build_delivery_posts(rows)), [])
 
 
 if __name__ == "__main__":

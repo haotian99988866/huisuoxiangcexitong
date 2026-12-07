@@ -1,5 +1,6 @@
 import ast
 from pathlib import Path
+import time
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -71,12 +72,14 @@ class DeliveryArchiveBuildTests(unittest.TestCase):
                     message.photo = [MagicMock(file_id="photo")] if kind == "photo" else []
                     message.video = MagicMock(file_id="video") if kind == "video" else None
                     message.caption = "age 23"
+                    message.date = None
                     context = {
-                        "get_venue_config": lambda chat: {"venue_id": 7},
+                        "get_venue_config": lambda chat: {"venue_id": 7, "venue_name": "外送"},
                         "DELIVERY_VENUE_IDS": {7, 8, 9, 10}, "get_conn": lambda: conn,
                         "extract_age": MagicMock(return_value=23),
                         "bot": MagicMock(), "compute_hash": MagicMock(return_value="0123456789abcdef"),
                         "ocr_image_text": MagicMock(return_value="age 23"),
+                        "time": time, "performance_logger": MagicMock(), "logger": MagicMock(),
                     }
                     with patch.object(delivery_staff, "archive_build_mode", return_value=enabled), \
                             patch.object(delivery_staff, "register_media"):
@@ -86,4 +89,8 @@ class DeliveryArchiveBuildTests(unittest.TestCase):
                     self.assertIn("archive_only", query.split("ON DUPLICATE KEY UPDATE")[0])
                     self.assertNotIn("archive_only", query.split("ON DUPLICATE KEY UPDATE")[1])
                     self.assertIs(values[-1], enabled)
+                    if kind == "photo":
+                        context["compute_hash"].assert_called_once()
+                        context["ocr_image_text"].assert_not_called()
+                        self.assertIsNone(values[7])
                     conn.commit.assert_called_once()

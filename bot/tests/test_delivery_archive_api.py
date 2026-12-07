@@ -3,6 +3,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 import api_server
+from flask import Response
 
 
 class DeliveryArchiveTests(unittest.TestCase):
@@ -30,15 +31,15 @@ class DeliveryArchiveTests(unittest.TestCase):
         self.assertNotIn("delivery_person_attachments", query)
         return result
 
-    def test_public_archive_filters_age_and_returns_only_public_fields(self):
+    def test_public_archive_allows_unknown_and_hides_underage_flags(self):
         rows = [self.row(4, 4, None), self.row(3, 3, 17), self.row(2, 2, kind="video"),
                 self.row(1, 1)]
         result = self.catalog(rows)
-        self.assertEqual([person["id"] for person in result["people"]], [2, 1])
-        self.assertFalse(result["people"][0]["on_duty"])
-        self.assertTrue(result["people"][1]["on_duty"])
-        self.assertEqual(set(result["people"][1]), {"id", "media", "on_duty", "attendance_overlay"})
-        self.assertEqual(result["people"][1]["media"], [{"id": 1, "type": "photo"}])
+        self.assertEqual([person["id"] for person in result["people"]], [4, 2, 1])
+        self.assertFalse(result["people"][1]["on_duty"])
+        self.assertTrue(result["people"][2]["on_duty"])
+        self.assertEqual(set(result["people"][2]), {"id", "media", "on_duty", "attendance_overlay"})
+        self.assertEqual(result["people"][2]["media"], [{"id": 1, "type": "photo"}])
 
     def test_historical_archive_does_not_require_current_duty(self):
         row = self.row(1, 1)
@@ -90,3 +91,18 @@ class DeliveryArchiveTests(unittest.TestCase):
             })
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.headers["Cache-Control"], "private, no-store")
+
+    def test_media_endpoint_allows_unknown_and_blocks_underage(self):
+        client = api_server.app.test_client()
+        for kind in ("photo", "video"):
+            for age, expected in ((None, 200), (17, 404)):
+                with self.subTest(kind=kind, age=age):
+                    target = self.row(1, None, age=age, kind=kind)
+                    target.update(venue_id=7, file_id="file", deleted_at=None,
+                                  merged_into_id=None, consent_status=None)
+                    conn = MagicMock()
+                    conn.cursor.return_value.__enter__.return_value.fetchone.return_value = target
+                    with patch.object(api_server, "get_db_connection", return_value=conn), \
+                            patch.object(api_server, "_telegram_image", return_value=Response("photo")), \
+                            patch.object(api_server, "cached_video_response", return_value=Response("video")):
+                        self.assertEqual(client.get("/delivery-media/1").status_code, expected)
