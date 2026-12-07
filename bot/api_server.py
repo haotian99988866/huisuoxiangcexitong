@@ -608,6 +608,8 @@ def webhook():
                   "admin_channel_publish_upload", "admin_channel_publish_confirm", "admin_channel_publish_jobs",
                   "admin_channel_publish_save", "admin_channel_publish_remove", "admin_channel_publish_preview",
                   "admin_channel_publish_retry", "admin_channel_publish_photo",
+                  "admin_channel_publish_recommendation_media", "admin_channel_publish_recommendation_video",
+                  "admin_channel_publish_unified_preview", "admin_channel_publish_unified_confirm",
                   "admin_stars", "admin_stars_invoice", "admin_analytics", "admin_analytics_customer",
                   "admin_staff", "admin_staff_replace", "admin_staff_management", "admin_staff_management_save",
                   "admin_staff_detail", "admin_staff_description", "admin_staff_delete",
@@ -667,6 +669,10 @@ def webhook():
                     result = channel_publishing.publish(data, user["id"])
                 elif action == "admin_channel_publish_preview":
                     result = channel_publishing.preview_publish(data, user["id"])
+                elif action == "admin_channel_publish_unified_preview":
+                    result = channel_publishing.preview_unified(data, user["id"])
+                elif action == "admin_channel_publish_unified_confirm":
+                    result = channel_publishing.publish_unified(data, user["id"])
                 elif action == "admin_channel_publish_save":
                     result = channel_publishing.save_draft(data, user["id"])
                 elif action == "admin_channel_publish_remove":
@@ -685,6 +691,16 @@ def webhook():
                     response.headers["Cache-Control"] = "private, no-store"
                     response.headers["X-Content-Type-Options"] = "nosniff"
                     return response
+                elif action in {"admin_channel_publish_recommendation_media", "admin_channel_publish_recommendation_video"}:
+                    media = channel_publishing.recommendation_media(data.get("id"), data.get("media_id"), user["id"])
+                    if action == "admin_channel_publish_recommendation_video":
+                        if media["state"] != "ready" or media["kind"] != "video":
+                            return jsonify({"error": media.get("error") or "推荐视频正在准备"}), 503
+                        response = send_file(media["path"], conditional=False, max_age=0)
+                        response.headers["Cache-Control"] = "private, no-store"
+                        response.headers["X-Content-Type-Options"] = "nosniff"
+                        return response
+                    result = {key: value for key, value in media.items() if key != "path"}
                 elif action == "admin_channel_publish_upload" and publish_upload:
                     uploaded = request.files.get("media")
                     if not uploaded:

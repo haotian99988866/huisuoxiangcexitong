@@ -186,7 +186,7 @@ def normalize_media(raw, filename):
         return output.read_bytes(), "video", width, height
 
 
-def save(data, raw_image, actor_id, filename=None):
+def prepare_save(data, raw_image, filename=None):
     venue_id = _venue(data)
     ident, request_id = _id(data.get("id")), _id(data.get("request_id"))
     revision = data.get("revision")
@@ -211,43 +211,64 @@ def save(data, raw_image, actor_id, filename=None):
     digest = hashlib.sha256(json.dumps([ident, revision, content,
                                        hashlib.sha256(raw_image).hexdigest() if raw_image is not None else None],
                                       default=str, sort_keys=True).encode()).hexdigest()
+    return {"id": ident, "request_id": request_id, "revision": revision, "content": content,
+            "prepared": prepared, "digest": digest}
+
+
+def save_prepared(cur, prepared_save, actor_id):
+    ident = prepared_save["id"]
+    request_id = prepared_save["request_id"]
+    revision = prepared_save["revision"]
+    content = prepared_save["content"]
+    prepared = prepared_save["prepared"]
+    digest = prepared_save["digest"]
+    venue_id, kind = content["venue_id"], content["kind"]
+    starts_at, ends_at, enabled = content["starts_at"], content["ends_at"], content["enabled"]
     now = datetime.now(timezone.utc).replace(tzinfo=None)
+    cur.execute("SELECT " + FIELDS + " FROM venue_recommendations WHERE id=%s FOR UPDATE", (ident,))
+    previous = cur.fetchone()
+    cur.execute("SELECT actor_id,request_hash FROM venue_recommendation_audit WHERE request_id=%s", (request_id,))
+    replay = cur.fetchone()
+    if replay:
+        if replay["actor_id"] != actor_id or replay["request_hash"] != digest:
+            raise RecordConflict("操作编号已用于其他内容，请刷新核对")
+        return {"ok": True, "replayed": True}
+    if revision != (previous["revision"] if previous else 0):
+        raise RecordConflict("推荐已更新，请刷新后重新编辑")
+    if enabled and ends_at <= now:
+        raise ValueError("已过期推荐请先调整有效期，再重新上架")
+    values = (venue_id, kind, content["title"], content["description"], starts_at, ends_at, enabled, now)
+    if previous:
+        cur.execute("""UPDATE venue_recommendations SET venue_id=%s,kind=%s,title=%s,description=%s,
+            starts_at=%s,ends_at=%s,enabled=%s,updated_at=%s,revision=revision+1 WHERE id=%s""",
+                    (*values, ident))
+        if prepared is not None:
+            cur.execute("UPDATE venue_recommendations SET image=%s,media_type=%s,media_width=%s,media_height=%s WHERE id=%s",
+                        (*prepared, ident))
+    else:
+        if prepared is None:
+            raise ValueError("新增推荐必须上传照片或视频")
+        cur.execute("""INSERT INTO venue_recommendations
+            (venue_id,kind,title,description,starts_at,ends_at,enabled,updated_at,id,image,media_type,media_width,media_height)
+            VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""", (*values, ident, *prepared))
+    cur.execute("""INSERT INTO venue_recommendation_audit
+        (request_id,actor_id,recommendation_id,request_hash,before_json,after_json,created_at)
+        VALUES(%s,%s,%s,%s,%s,%s,%s)""",
+                (request_id, actor_id, ident, digest, json.dumps(previous, default=str),
+                 json.dumps({**content, "revision": revision + 1}, default=str), now))
+    return {"ok": True}
+
+
+def save(data, raw_image, actor_id, filename=None):
+    prepared = prepare_save(data, raw_image, filename)
     conn = get_conn()
     try:
         with conn.cursor() as cur:
-            cur.execute("SELECT " + FIELDS + " FROM venue_recommendations WHERE id=%s FOR UPDATE", (ident,))
-            previous = cur.fetchone()
-            cur.execute("SELECT actor_id,request_hash FROM venue_recommendation_audit WHERE request_id=%s", (request_id,))
-            replay = cur.fetchone()
-            if replay:
-                if replay["actor_id"] != actor_id or replay["request_hash"] != digest:
-                    raise RecordConflict("操作编号已用于其他内容，请刷新核对")
-                return {"ok": True, "replayed": True}
-            if revision != (previous["revision"] if previous else 0):
-                raise RecordConflict("推荐已更新，请刷新后重新编辑")
-            if enabled and ends_at <= now:
-                raise ValueError("已过期推荐请先调整有效期，再重新上架")
-            values = (venue_id, kind, content["title"], content["description"], starts_at, ends_at, enabled, now)
-            if previous:
-                cur.execute("""UPDATE venue_recommendations SET venue_id=%s,kind=%s,title=%s,description=%s,
-                    starts_at=%s,ends_at=%s,enabled=%s,updated_at=%s,revision=revision+1 WHERE id=%s""",
-                            (*values, ident))
-                if prepared is not None:
-                    cur.execute("UPDATE venue_recommendations SET image=%s,media_type=%s,media_width=%s,media_height=%s WHERE id=%s",
-                                (*prepared, ident))
-            else:
-                if prepared is None:
-                    raise ValueError("新增推荐必须上传照片或视频")
-                cur.execute("""INSERT INTO venue_recommendations
-                    (venue_id,kind,title,description,starts_at,ends_at,enabled,updated_at,id,image,media_type,media_width,media_height)
-                    VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""", (*values, ident, *prepared))
-            cur.execute("""INSERT INTO venue_recommendation_audit
-                (request_id,actor_id,recommendation_id,request_hash,before_json,after_json,created_at)
-                VALUES(%s,%s,%s,%s,%s,%s,%s)""",
-                        (request_id, actor_id, ident, digest, json.dumps(previous, default=str),
-                         json.dumps({**content, "revision": revision + 1}, default=str), now))
+            result = save_prepared(cur, prepared, actor_id)
+        if result.get("replayed"):
+            return result
         conn.commit()
-        return {"ok": True}
+        return result
     except Exception:
         conn.rollback()
         raise

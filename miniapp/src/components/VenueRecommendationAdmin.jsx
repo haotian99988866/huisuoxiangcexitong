@@ -12,7 +12,7 @@ const editorValues = row => ({ ...row, starts_at: localDateInput(row.starts_at),
 const status = row => !row.enabled ? '已下架' : Date.parse(row.ends_at) <= Date.now() ? '已过期'
   : Date.parse(row.starts_at) > Date.now() ? '待开始' : '展示中'
 
-export default function VenueRecommendationAdmin() {
+export default function VenueRecommendationAdmin({ allowCreate = true }) {
   const [data, setData] = useState(null)
   const [page, setPage] = useState(1)
   const [reload, setReload] = useState(0)
@@ -139,7 +139,7 @@ export default function VenueRecommendationAdmin() {
   const isVideo = file ? file.type.startsWith('video/') || /\.(mp4|mov|webm)$/i.test(file.name || '') : editor?.media_type === 'video'
   return <section className="admin-card hotel-admin recommendation-admin" aria-label="共享推荐管理">
     <div className="hotel-admin-heading"><div><h2>共享推荐管理</h2></div>
-      <button className="hotel-admin-add" type="button" disabled={disabled} onClick={() => open(null)}>＋ 新增推荐</button></div>
+      {allowCreate && <button className="hotel-admin-add" type="button" disabled={disabled} onClick={() => open(null)}>＋ 新增推荐</button>}</div>
     <p className="hotel-admin-intro">发布会所活动或已确认的新人推荐，按有效期自动展示及下架。</p>
     <p className="hotel-admin-guidance">名玺会所、凯迪、大西洋、帝豪及西港外送共用此推荐列表，名玺按摩和KTV不展示。请注明适用会所，核实适用条件、人员成年及本人授权、媒体使用许可；不会从采集照片自动认定新人。</p>
     {recoveryError && <p className="admin-error" role="alert">{recoveryError}</p>}

@@ -16,6 +16,7 @@ from telebot import apihelper, types
 import api_server
 import channel_publish_bot as worker
 import channel_publishing as publishing
+import venue_recommendations as recommendations
 
 
 class PublishingTests(unittest.TestCase):
@@ -124,6 +125,25 @@ class PublishingTests(unittest.TestCase):
             worker.photo_turn(MagicMock())
         self.assertEqual(setting.call_count, 2)
         finish.assert_called_once_with(item["id"], "图片准备失败，请检查发布机器人日志")
+
+    def test_recommendation_video_download_respects_rate_limit_and_size(self):
+        bot = MagicMock(token="private")
+        bot.get_file.return_value = SimpleNamespace(file_path="video/file.mp4", file_size=21 * 1024 * 1024)
+        item = {"id": "b" * 32, "telegram_file_id": "private-id"}
+        with patch.object(worker.requests, "get") as get:
+            with self.assertRaisesRegex(ValueError, "超过20 MB"):
+                worker.download_media(bot, item, 20 * 1024 * 1024)
+            get.assert_not_called()
+        bot.get_file.return_value.file_size = 100
+        response = MagicMock(status_code=429, headers={"Retry-After": "120"})
+        response.__enter__.return_value = response
+        response.raise_for_status.side_effect = worker.requests.HTTPError("rate limited")
+        with patch.object(worker.requests, "get", return_value=response), \
+                patch.object(publishing, "set_cooldown") as cooldown, \
+                patch.object(worker.time, "time", return_value=100):
+            with self.assertRaises(worker.requests.HTTPError):
+                worker.download_media(bot, item, 20 * 1024 * 1024)
+        cooldown.assert_called_once_with(280)
 
     def test_admin_only_accepts_private_messages(self):
         bot = MagicMock()
@@ -269,7 +289,8 @@ class PublishingApiTests(unittest.TestCase):
 
     def test_admin_write_requires_signed_identity(self):
         with patch.dict("os.environ", {"LOCAL_ADMIN_DEBUG": "0"}):
-            for action in ("admin_channel_publish_create", "admin_channel_publish_preview", "admin_channel_publish_photo"):
+            for action in ("admin_channel_publish_create", "admin_channel_publish_preview", "admin_channel_publish_photo",
+                           "admin_channel_publish_unified_confirm", "admin_channel_publish_recommendation_media"):
                 response = self.client.post("/webhook", json={"action": action})
                 self.assertEqual(response.status_code, 401)
 
@@ -349,11 +370,15 @@ class PublishingDatabaseTests(unittest.TestCase):
             )
         cls.database_patch = patch.object(publishing, "get_conn", side_effect=connect)
         cls.database_patch.start()
+        cls.recommendation_database_patch = patch.object(recommendations, "get_conn", side_effect=connect)
+        cls.recommendation_database_patch.start()
         publishing.ensure_tables()
+        recommendations.ensure_tables()
 
     @classmethod
     def tearDownClass(cls):
         cls.database_patch.stop()
+        cls.recommendation_database_patch.stop()
 
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
@@ -545,6 +570,102 @@ class PublishingDatabaseTests(unittest.TestCase):
         jobs = publishing.admin_jobs(owner)["items"]
         self.assertEqual(len(jobs), 110)
         self.assertTrue(all(job["state"] == "pending" for job in jobs))
+
+    def test_unified_destinations_are_atomic_and_idempotent(self):
+        image = io.BytesIO()
+        Image.new("RGB", (4, 4)).save(image, format="PNG")
+        for owner, to_channels, to_recommendation in ((7701, False, True), (7702, True, True), (7703, True, False)):
+            with self.subTest(to_channels=to_channels, to_recommendation=to_recommendation):
+                post_id = publishing.create_draft(owner)["id"]
+                media = publishing.add_upload(post_id, owner, image.getvalue(), "image.png")
+                channels = ["navigation"] if to_channels else []
+                publishing.save_draft({"id": post_id, "title": "标题", "body": "真实适用条件",
+                                       "channels": channels, "expected_channels": [],
+                                       "expected_draft": {"title": "", "body": ""}}, owner)
+                data = {"id": post_id, "title": "标题", "body": "真实适用条件",
+                        "channels": channels, "expected_selection": channels,
+                        "expected_draft": {"title": "标题", "body": "真实适用条件"},
+                        "to_channels": to_channels, "to_recommendation": to_recommendation,
+                        "recommendation": {"media_id": media["id"], "kind": "activity",
+                                           "starts_at": "2020-01-01T00:00:00Z",
+                                           "ends_at": "2099-01-01T00:00:00Z"} if to_recommendation else None}
+                preview = publishing.preview_unified(data, owner)
+                confirmed = {**data, "expected_media_ids": preview["media_ids"], "confirmed": True}
+                with self.assertRaisesRegex(ValueError, "媒体"):
+                    publishing.publish_unified({**confirmed, "expected_media_ids": []}, owner)
+                self.assertEqual(publishing.bot_draft(owner, post_id)["title"], "标题")
+                publishing.publish_unified(confirmed, owner)
+                self.assertTrue(publishing.publish_unified(confirmed, owner)["replayed"])
+                with self.assertRaisesRegex(ValueError, "已发布或内容已变化"):
+                    publishing.publish_unified({**confirmed, "body": "修改"}, owner)
+                self.assertEqual(bool(publishing.public_catalog(post_id)), to_channels)
+                self.assertEqual(bool(publishing.admin_jobs(owner)["items"]), to_channels)
+                self.assertEqual(bool(recommendations.media(post_id, admin=True)), to_recommendation)
+                with self.assertRaises(ValueError):
+                    publishing.publish_unified(confirmed, owner + 1)
+
+    def test_recommendation_failure_rolls_back_both_destinations(self):
+        owner = 7704
+        post_id = publishing.create_draft(owner)["id"]
+        image = io.BytesIO()
+        Image.new("RGB", (4, 4)).save(image, format="PNG")
+        media = publishing.add_upload(post_id, owner, image.getvalue(), "image.png")
+        publishing.bot_choice(owner, post_id, toggle="navigation")
+        publishing.save_draft({"id": post_id, "title": "标题", "body": "适用条件"}, owner)
+        data = {"id": post_id, "title": "标题", "body": "适用条件", "channels": ["navigation"],
+                "expected_selection": ["navigation"], "expected_draft": {"title": "标题", "body": "适用条件"},
+                "to_channels": True, "to_recommendation": True, "expected_media_ids": [media["id"]], "confirmed": True,
+                "recommendation": {"media_id": media["id"], "kind": "activity",
+                                   "starts_at": "2020-01-01T00:00:00Z", "ends_at": "2099-01-01T00:00:00Z"}}
+        with patch.object(recommendations, "save_prepared", side_effect=ValueError("推荐失败")):
+            with self.assertRaisesRegex(ValueError, "推荐失败"):
+                publishing.publish_unified(data, owner)
+        self.assertEqual(publishing.admin_jobs(owner)["items"], [])
+        self.assertIsNone(recommendations.media(post_id, admin=True))
+        self.assertEqual(publishing.bot_draft(owner, post_id)["title"], "标题")
+
+    def test_unified_replays_if_another_request_finishes_during_preparation(self):
+        owner = 7706
+        post_id = publishing.create_draft(owner)["id"]
+        image = io.BytesIO()
+        Image.new("RGB", (4, 4)).save(image, format="PNG")
+        media = publishing.add_upload(post_id, owner, image.getvalue(), "image.png")
+        publishing.save_draft({"id": post_id, "title": "标题", "body": "适用条件"}, owner)
+        data = {"id": post_id, "title": "标题", "body": "适用条件", "channels": [],
+                "expected_selection": [], "expected_draft": {"title": "标题", "body": "适用条件"},
+                "to_channels": False, "to_recommendation": True, "expected_media_ids": [media["id"]], "confirmed": True,
+                "recommendation": {"media_id": media["id"], "kind": "activity",
+                                   "starts_at": "2020-01-01T00:00:00Z", "ends_at": "2099-01-01T00:00:00Z"}}
+        prepare = publishing._prepare_unified_recommendation
+
+        def finish_first(payload, actor):
+            prepared = prepare(payload, actor)
+            with patch.object(publishing, "_prepare_unified_recommendation", return_value=prepared):
+                publishing.publish_unified(data, owner)
+            return prepare(payload, actor)
+
+        with patch.object(publishing, "_prepare_unified_recommendation", side_effect=finish_first):
+            self.assertTrue(publishing.publish_unified(data, owner)["replayed"])
+        self.assertIsNotNone(recommendations.media(post_id, admin=True))
+
+    def test_forwarded_video_is_only_queued_on_owner_request(self):
+        owner = 7705
+        message = SimpleNamespace(photo=None, video=SimpleNamespace(file_id="video-id"),
+                                  caption="标题", text=None, media_group_id=None, message_id=989)
+        post_id = publishing.save_incoming(message, owner)["id"]
+        media_id = next(item for item in publishing.draft_list(owner)["items"] if item["id"] == post_id)["media"][0]["id"]
+        self.assertIsNone(publishing.pending_recommendation_video())
+        with self.assertRaises(ValueError):
+            publishing.recommendation_media(post_id, media_id, owner + 1)
+        self.assertIsNone(publishing.pending_recommendation_video())
+        self.assertEqual(publishing.recommendation_media(post_id, media_id, owner)["state"], "queued")
+        item = publishing.pending_recommendation_video()
+        self.assertEqual(item["id"], media_id)
+        with patch.object(publishing, "read_setting", return_value="0"), \
+                patch.object(publishing, "write_setting"), \
+                patch.object(worker, "download_media", return_value=b"\x00\x00\x00\x18ftypisom"):
+            worker.recommendation_video_turn(MagicMock())
+        self.assertEqual(publishing.recommendation_media(post_id, media_id, owner)["state"], "ready")
 
     def test_robot_selection_preview_and_confirm_uses_shared_queue(self):
         owner = 7655

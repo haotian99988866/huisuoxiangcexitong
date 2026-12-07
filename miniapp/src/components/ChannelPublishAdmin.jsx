@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { requestAdmin } from '../utils/admin'
+import { localDateInput, requestAdmin, utcExpiry } from '../utils/admin'
 import { openTelegramLink } from '../utils/twa'
+import { recommendationKinds } from '../utils/venueRecommendations'
+import VenueRecommendationAdmin from './VenueRecommendationAdmin'
 import './ChannelPublishAdmin.css'
 
 const stateLabels = { pending: '排队中', sending: '发送中', sent: '已发布', failed: '失败', uncertain: '结果待核对' }
@@ -58,6 +60,25 @@ function MediaList({ postId, media, busy, onRemove }) {
   </li>)}</ul>
 }
 
+function RecommendationVideo({ postId, mediaId }) {
+  const [url, setUrl] = useState('')
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let active = true
+    let objectUrl
+    setUrl('')
+    setError('')
+    requestAdmin('admin_channel_publish_recommendation_video', { id: postId, media_id: mediaId },
+      { blob: true, timeoutMs: 120000 }).then(blob => {
+      if (active) { objectUrl = URL.createObjectURL(blob); setUrl(objectUrl) }
+    }).catch(failure => { if (active) setError(failure.message) })
+    return () => { active = false; if (objectUrl) URL.revokeObjectURL(objectUrl) }
+  }, [postId, mediaId])
+  return error ? <small role="alert">{error}</small> : url ?
+    <video className="channel-recommendation-video" src={url} controls playsInline preload="metadata" aria-label="推荐视频预览" /> :
+    <small>视频预览加载中…</small>
+}
+
 export default function ChannelPublishAdmin() {
   const [drafts, setDrafts] = useState([])
   const [channels, setChannels] = useState([])
@@ -74,11 +95,21 @@ export default function ChannelPublishAdmin() {
   const [notice, setNotice] = useState('')
   const [preview, setPreview] = useState(null)
   const [retry, setRetry] = useState(null)
+  const [toChannels, setToChannels] = useState(false)
+  const [toRecommendation, setToRecommendation] = useState(false)
+  const [recommendationMedia, setRecommendationMedia] = useState('')
+  const [recommendationKind, setRecommendationKind] = useState('activity')
+  const [startsAt, setStartsAt] = useState(() => localDateInput(new Date().toISOString()))
+  const [endsAt, setEndsAt] = useState(() => localDateInput(new Date(Date.now() + 7 * 86400000).toISOString()))
+  const [mediaState, setMediaState] = useState(null)
+  const [mediaRefresh, setMediaRefresh] = useState(0)
+  const [uncertain, setUncertain] = useState(false)
   const inFlight = useRef(false)
   const current = drafts.find(item => item.id === selected)
   const visibleChannels = channels.filter(channel => channel.name.toLocaleLowerCase().includes(channelSearch.trim().toLocaleLowerCase()))
   const dirty = Boolean(baseline && (title !== baseline.title || body !== baseline.body || !sameTargets(targets, baseline.channels)))
-  const canLeaveDraft = () => !dirty || window.confirm('草稿文字或频道选择尚未保存，继续将丢失这些修改。确定继续吗？')
+  const workflowDirty = dirty || toChannels || toRecommendation
+  const canLeaveDraft = () => !workflowDirty || window.confirm('未保存的文字、频道选择或当前发布设置将丢失。确定继续吗？')
   const channelName = key => channels.find(channel => channel.key === key)?.name || `不可用频道（${key}）`
 
   const refresh = async () => {
@@ -102,11 +133,27 @@ export default function ChannelPublishAdmin() {
     return () => clearInterval(timer)
   }, [])
   useEffect(() => {
-    if (!dirty) return
+    if (!workflowDirty) return
     const warn = event => { event.preventDefault(); event.returnValue = '' }
     window.addEventListener('beforeunload', warn)
     return () => window.removeEventListener('beforeunload', warn)
-  }, [dirty])
+  }, [workflowDirty])
+  useEffect(() => {
+    if (!selected || !toRecommendation || !recommendationMedia) { setMediaState(null); return }
+    let active = true
+    let timer
+    const check = () => {
+      requestAdmin('admin_channel_publish_recommendation_media', { id: selected, media_id: recommendationMedia })
+        .then(result => {
+          if (!active) return
+          setMediaState(result)
+          if (result.state === 'queued') timer = setTimeout(check, 15000)
+        }).catch(failure => { if (active) setMediaState({ state: 'error', error: failure.message }) })
+    }
+    setMediaState({ state: 'loading' })
+    check()
+    return () => { active = false; clearTimeout(timer) }
+  }, [selected, toRecommendation, recommendationMedia, mediaRefresh])
 
   const run = async operation => {
     if (inFlight.current) return
@@ -125,6 +172,13 @@ export default function ChannelPublishAdmin() {
     setBaseline(item ? draftBaseline(item) : null)
     setChannelSearch('')
     setPreview(null)
+    setToChannels(false)
+    setToRecommendation(false)
+    setRecommendationMedia('')
+    setRecommendationKind('activity')
+    setStartsAt(localDateInput(new Date().toISOString()))
+    setEndsAt(localDateInput(new Date(Date.now() + 7 * 86400000).toISOString()))
+    setUncertain(false)
   }
   const choose = id => {
     if (id === selected || !canLeaveDraft()) return
@@ -193,27 +247,45 @@ export default function ChannelPublishAdmin() {
     setNotice(result.warning || '媒体已移除')
   })
   const openPreview = () => run(async () => {
+    if (!toChannels && !toRecommendation) throw new Error('请选择至少一个发布位置')
+    if (toChannels && !targets.length) throw new Error('请选择发布频道')
+    if (toRecommendation && (!recommendationMedia || mediaState?.state !== 'ready')) throw new Error('请选择并等待推荐媒体准备完成')
+    if (toRecommendation && (title.trim().length > 80 || !body.trim() || body.trim().length > 1000)) {
+      throw new Error('共享推荐标题最多80字，正文须填写适用条件且不超过1000字')
+    }
+    const recommendation = toRecommendation ? {
+      media_id: recommendationMedia, kind: recommendationKind,
+      starts_at: utcExpiry(startsAt), ends_at: utcExpiry(endsAt),
+    } : null
+    if (recommendation && (!recommendation.starts_at || !recommendation.ends_at ||
+        Date.parse(recommendation.starts_at) >= Date.parse(recommendation.ends_at))) {
+      throw new Error('推荐结束时间须晚于开始时间')
+    }
     const saved = await saveChanges()
     const expectedDraft = { title: saved.title, body: saved.body }
-    const result = await requestAdmin('admin_channel_publish_preview', {
-      id: selected, title: saved.title, body: saved.body, channels: saved.channels,
+    const result = await requestAdmin('admin_channel_publish_unified_preview', {
+      id: selected, title: saved.title, body: saved.body, channels: toChannels ? saved.channels : [],
       expected_selection: saved.channels, expected_draft: expectedDraft,
-    })
-    setPreview({ ...result, channels: saved.channels, expectedDraft })
+      to_channels: toChannels, to_recommendation: toRecommendation, recommendation,
+    }, { timeoutMs: 120000, timeoutMessage: '预览处理超时，请检查推荐媒体后重试。' })
+    setPreview(result)
   })
   const publish = () => run(async () => {
     try {
-      await requestAdmin('admin_channel_publish_confirm', {
-        id: selected, title: preview.title, body: preview.body, channels: preview.channels,
-        expected_media_ids: preview.media_ids, expected_selection: preview.channels, expected_draft: preview.expectedDraft,
-      }, { timeoutMessage: '发布结果未确认，请先刷新草稿和状态核对，勿重复发布。' })
+      await requestAdmin('admin_channel_publish_unified_confirm', {
+        ...preview, expected_media_ids: preview.media_ids, confirmed: true,
+      }, { timeoutMs: 120000, timeoutMessage: '发布结果未确认，请核对状态后用原内容重试。' })
     } catch (failure) {
-      if (failure.status) throw failure
-      setPreview(null)
-      throw new Error('发布结果未确认，请先刷新草稿和状态核对，勿重复发布。')
+      if (failure.status && failure.status < 500 && !uncertain) throw failure
+      setUncertain(true)
+      throw new Error('发布结果未确认，请核对推荐及频道状态后用原内容重试，勿重新创建。')
     }
+    const resultNotice = [
+      preview.to_recommendation ? '共享推荐已保存，将在有效期内展示' : '',
+      preview.to_channels ? '内容已进入小程序，频道发布已排队' : '',
+    ].filter(Boolean).join('；')
     loadDraft(null)
-    setNotice('内容已进入小程序，频道发布已排队。')
+    setNotice(resultNotice)
     try { await refresh() } catch (failure) { throw new Error(`内容已发布，但状态刷新失败：${failure.message}`) }
   })
   const retryJob = () => run(async () => {
@@ -231,7 +303,7 @@ export default function ChannelPublishAdmin() {
 
   return <section className="channel-admin">
     <header className="channel-admin-header"><h2>频道内容发布</h2>
-      <p>确认后进入小程序，所选频道按队列发布。</p></header>
+      <p>选择发布到频道、共享推荐或两者。</p></header>
     {!preview && <div className="channel-toolbar">
       <button className="channel-primary" type="button" disabled={busy} onClick={create}>＋ 新建草稿</button>
       <button type="button" aria-label="刷新草稿和状态" disabled={busy} onClick={refreshAll}>刷新</button>
@@ -262,7 +334,36 @@ export default function ChannelPublishAdmin() {
         </label>
         <small>最多10个；照片不超过10 MB，视频不超过50 MB。</small>
       </div>
-      <fieldset><legend><span className="channel-step">3</span> 选择发布频道</legend>
+      <fieldset className="channel-destinations"><legend><span className="channel-step">3</span> 选择发布位置</legend>
+        <label><input type="checkbox" checked={toChannels} disabled={busy} onChange={event => setToChannels(event.target.checked)} />
+          <span>内容专区和频道 <small>确认后进入内容专区，并排队发送到所选频道</small></span></label>
+        <label><input type="checkbox" checked={toRecommendation} disabled={busy} onChange={event => setToRecommendation(event.target.checked)} />
+          <span>会所／外送共享推荐 <small>在有效期内显示于共享轮播</small></span></label>
+      </fieldset>
+      {toRecommendation && <fieldset className="channel-recommendation"><legend>共享推荐设置</legend>
+        <p className="channel-info">请选择一个媒体，标题最多80字、正文须填写适用条件且不超过1000字。核实真实信息、人员成年／本人授权及媒体使用许可。</p>
+        <label>推荐媒体
+          <select value={recommendationMedia} disabled={busy} onChange={event => setRecommendationMedia(event.target.value)}>
+            <option value="">选择一个照片或视频</option>
+            {current.media.map((item, index) => <option key={item.id} value={item.id}>{item.kind === 'photo' ? '照片' : '视频'} {index + 1}</option>)}
+          </select>
+        </label>
+        {recommendationMedia && <div className="channel-media-preparation" role="status">
+          {mediaState?.state === 'ready' ? '推荐媒体已就绪' : mediaState?.state === 'failed' ?
+            `推荐媒体准备失败：${mediaState.error || '请检查发布机器人日志'}。后台将在约一小时后重试；刷新仅检查状态。` :
+            mediaState?.state === 'error' ? `无法检查推荐媒体：${mediaState.error}` : '推荐媒体准备中，转发媒体按限流依次下载。'}
+          {mediaState?.state !== 'ready' && <button type="button" disabled={busy} onClick={() => setMediaRefresh(value => value + 1)}>刷新媒体状态</button>}
+        </div>}
+        {mediaState?.state === 'ready' && mediaState.kind === 'video' &&
+          <RecommendationVideo postId={selected} mediaId={recommendationMedia} />}
+        <label>推荐类型<select value={recommendationKind} disabled={busy} onChange={event => setRecommendationKind(event.target.value)}>
+          {Object.entries(recommendationKinds).map(([key, value]) => <option key={key} value={key}>{value}</option>)}
+        </select></label>
+        <label>开始时间<input type="datetime-local" value={startsAt} disabled={busy} onChange={event => setStartsAt(event.target.value)} /></label>
+        <label>结束时间<input type="datetime-local" value={endsAt} disabled={busy} onChange={event => setEndsAt(event.target.value)} /></label>
+        <small>按本设备时区填写，过期后自动停止展示。照片不超过5MB，视频不超过20MB。</small>
+      </fieldset>}
+      {toChannels && <fieldset><legend>选择发布频道</legend>
         {!channels.length && <small>暂无已确认有发帖权限的频道，请在发布机器人发送 /channels 选择已有频道。</small>}
         <div className="channel-target-summary"><span>可选 {channels.length} 个 · 已选 <strong>{targets.length}</strong> 个</span>
           {targets.length > 0 && <button type="button" disabled={busy} onClick={() => setTargets([])}>清空选择</button>}
@@ -281,32 +382,44 @@ export default function ChannelPublishAdmin() {
             )} /><span>{channel.name}</span>
           </label>)}</div> : <small role="status">没有找到匹配的频道。</small>}
         </>}
-      </fieldset>
+      </fieldset>}
       <div className="channel-admin-actions channel-editor-actions">
         {error && <p role="alert" className="admin-error">{error}</p>}
         <button type="button" disabled={busy || !title.trim()} onClick={save}>保存草稿</button>
-        <button className="channel-primary" type="button" disabled={busy || !title.trim() || !targets.length || Boolean(current.invalid_reason)}
-          onClick={openPreview}>预览发布{targets.length ? `（${targets.length}）` : ''}</button>
-        <small>{dirty ? '有未保存的修改' : !title.trim() || !targets.length ? '填写标题并选择频道后可预览' : '草稿已保存'}</small>
+        <button className="channel-primary" type="button" disabled={busy || !title.trim() || (!toChannels && !toRecommendation) ||
+          (toChannels && !targets.length) || (toRecommendation && mediaState?.state !== 'ready') || Boolean(current.invalid_reason)}
+          onClick={openPreview}>预览发布{toChannels && targets.length ? `（${targets.length}）` : ''}</button>
+        <small>{dirty ? '有未保存的文字或频道选择' : toChannels || toRecommendation ? '发布位置和推荐设置仅在当前页面保留' : '填写标题并选择发布位置'}</small>
       </div>
     </div>}
     {preview && <section className="channel-preview" aria-label="发布预览">
       <h3><span className="channel-step">4</span> 核对发布预览</h3>
-      <p className="channel-info">发布到 {preview.channels.length} 个频道：{preview.channels.map(channelName).join('、')} · {preview.media_ids.length} 个媒体</p>
-      <div className="channel-preview-block"><strong>小程序内容</strong><h4>{preview.title}</h4><p>{preview.body || '无正文'}</p>
-        <div className="channel-media"><MediaList postId={selected} media={current?.media.filter(item => preview.media_ids.includes(item.id)) || []} /></div>
+      {preview.to_channels && <p className="channel-info">发布到 {preview.channels.length} 个频道：{preview.channels.map(channelName).join('、')} · {preview.media_ids.length} 个媒体</p>}
+      {preview.to_recommendation && <p className="channel-info">共享推荐：{recommendationKinds[preview.recommendation.kind]} · 媒体 {current?.media.findIndex(item => item.id === preview.recommendation.media_id) + 1} · {new Date(preview.recommendation.starts_at).toLocaleString('zh-CN')} 至 {new Date(preview.recommendation.ends_at).toLocaleString('zh-CN')}</p>}
+      {preview.to_recommendation && <div className="channel-preview-block"><strong>选中的推荐媒体</strong>
+        {current?.media.find(item => item.id === preview.recommendation.media_id)?.kind === 'photo' ?
+          <DraftPhoto postId={selected} mediaId={preview.recommendation.media_id} /> :
+          <RecommendationVideo postId={selected} mediaId={preview.recommendation.media_id} />}
+      </div>}
+      <div className="channel-preview-block"><strong>{preview.to_channels ? '小程序内容' : '共享推荐内容'}</strong><h4>{preview.title}</h4><p>{preview.body || '无正文'}</p>
+        {preview.to_channels && <div className="channel-media"><MediaList postId={selected} media={current?.media.filter(item => preview.media_ids.includes(item.id)) || []} /></div>}
       </div>
-      <div className="channel-preview-block"><strong>频道文字{preview.media_ids.length ? '（首条媒体说明）' : ''}</strong>
+      {preview.to_channels && <div className="channel-preview-block"><strong>频道文字{preview.media_ids.length ? '（首条媒体说明）' : ''}</strong>
         <p>{preview.caption}</p><small>频道文字过长时会截断，完整正文仍在小程序显示。转发时请保留说明，避免丢失链接。</small>
-      </div>
+      </div>}
       {current?.last_received && <p className="channel-info">请在机器人里核对相册完整；迟到的媒体仍可能出现。</p>}
-      <p>确认后内容立即进入小程序，频道按队列发布。照片可能需要准备；视频通过已发布的频道查看。</p>
+      {preview.to_channels && <p>确认后内容立即进入小程序，频道按队列发布。照片可能需要准备；视频通过已发布的频道查看。</p>}
+      {preview.to_recommendation && <p>确认表示已核实推荐真实、适用条件、人员成年／本人授权及媒体使用许可；仅在有效期内展示。</p>}
       {error && <p role="alert" className="admin-error">{error}</p>}
       <div className="channel-admin-actions">
-        <button className="channel-primary" type="button" disabled={busy} onClick={publish}>确认发布</button>
-        <button type="button" disabled={busy} onClick={() => { setPreview(null); setError('') }}>继续编辑</button>
+        <button className="channel-primary" type="button" disabled={busy} onClick={publish}>{uncertain ? '核对后按原内容重试' : '确认发布'}</button>
+        <button type="button" disabled={busy || uncertain} onClick={() => { setPreview(null); setError('') }}>继续编辑</button>
       </div>
     </section>}
+    {!preview && <details className="channel-recommendation-management">
+      <summary>管理已有共享推荐</summary>
+      <VenueRecommendationAdmin allowCreate={false} />
+    </details>}
     {!preview && <section className="channel-status"><h3>最近发布状态</h3>
       <p>显示最近 20 条内容的各频道进度，页面打开时每 30 秒刷新。</p>
       {statusError && <p role="alert" className="admin-error">{statusError}</p>}

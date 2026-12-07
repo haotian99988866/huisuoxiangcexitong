@@ -80,10 +80,12 @@ def send_job(bot, job):
         return result[0].message_id
 
 
-def cache_photo(bot, item):
+def download_media(bot, item, limit):
     info = bot.get_file(item["telegram_file_id"])
-    if not info.file_path or (info.file_size and info.file_size > publishing.MAX_PHOTO):
-        raise ValueError("图片无法下载或超过10 MB")
+    if not info.file_path:
+        raise ValueError("Telegram 媒体暂不可下载")
+    if info.file_size and info.file_size > limit:
+        raise ValueError(f"媒体超过{limit // (1024 * 1024)} MB限制")
     url = f"https://api.telegram.org/file/bot{bot.token}/{quote(info.file_path, safe='/')}"
     data = io.BytesIO()
     with requests.get(url, stream=True, timeout=(5, 30)) as response:
@@ -96,8 +98,13 @@ def cache_photo(bot, item):
         response.raise_for_status()
         for chunk in response.iter_content(chunk_size=65536):
             data.write(chunk)
-            if data.tell() > publishing.MAX_PHOTO:
-                raise ValueError("图片超过10 MB")
+            if data.tell() > limit:
+                raise ValueError(f"媒体超过{limit // (1024 * 1024)} MB限制")
+    return data.getvalue()
+
+
+def cache_photo(bot, item):
+    data = io.BytesIO(download_media(bot, item, publishing.MAX_PHOTO))
     data.seek(0)
     with Image.open(data) as image:
         if image.format not in {"JPEG", "PNG", "WEBP"} or image.width * image.height > 25_000_000:
@@ -114,6 +121,50 @@ def cache_photo(bot, item):
         os.replace(temporary, path)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def recommendation_video_turn(bot):
+    deadline = max(float(publishing.read_setting("not_before", "0")),
+                   float(publishing.read_setting("channel_scan_not_before", "0")),
+                   float(publishing.read_setting("photo_not_before", "0")))
+    if deadline > time.time():
+        return
+    item = publishing.pending_recommendation_video()
+    if not item:
+        return
+    publishing.write_setting("photo_not_before", str(time.time() + INTERVAL))
+    publishing.write_setting("channel_scan_not_before", str(time.time() + INTERVAL))
+    try:
+        import venue_recommendations
+        raw = download_media(bot, item, venue_recommendations.MAX_MEDIA_BYTES)
+        if len(raw) >= 12 and raw[4:8] == b"ftyp":
+            extension = "mp4"
+        elif raw.startswith(b"\x1a\x45\xdf\xa3"):
+            extension = "webm"
+        else:
+            raise ValueError("转发视频格式不支持推荐，请重新上传")
+        name = f"{publishing.valid_id(item['id'])}.recommendation.{extension}"
+        path = publishing.storage_dir() / name
+        temporary = path.with_suffix(f".{uuid.uuid4().hex}.tmp")
+        try:
+            with temporary.open("xb") as file:
+                file.write(raw)
+            os.replace(temporary, path)
+        finally:
+            temporary.unlink(missing_ok=True)
+    except apihelper.ApiTelegramException as error:
+        publishing.finish_recommendation_video(item["id"], error=f"Telegram 错误 {error.error_code}，请检查机器人日志")
+        if error.error_code == 429:
+            raise
+        logger.error("推荐视频准备失败：Telegram %s", error.error_code)
+    except ValueError as error:
+        publishing.finish_recommendation_video(item["id"], error=str(error))
+        logger.error("推荐视频准备失败：%s", type(error).__name__)
+    except (apihelper.ApiException, requests.RequestException, OSError) as error:
+        publishing.finish_recommendation_video(item["id"], error="视频准备失败，请检查发布机器人日志")
+        logger.error("推荐视频准备失败：%s", type(error).__name__)
+    else:
+        publishing.finish_recommendation_video(item["id"], name=name)
 
 
 def photo_turn(bot):
@@ -461,6 +512,7 @@ def main():
                     time.sleep(min(update_deadline - time.time(), 5))
                     continue
                 photo_turn(bot)
+                recommendation_video_turn(bot)
                 scan_channel_turn(bot, me.id)
                 offset = int(publishing.read_setting("update_offset", "0"))
                 for update in bot.get_updates(offset=offset, timeout=10, long_polling_timeout=5,

@@ -56,6 +56,14 @@
 .admin-console .channel-admin .channel-target-grid label.is-selected { border-color: #9c7942; background: #f8f0df; color: #65491f; }
 .channel-target-grid input { width: 18px; height: 18px; margin: 0; flex: 0 0 18px; accent-color: #9c7942; }
 .channel-target-grid input:focus-visible { outline: 2px solid #755a31; outline-offset: 3px; }
+.admin-console .channel-admin .channel-destinations label { display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 8px; border: 1px solid #e8e1d5; border-radius: 9px; }
+.channel-destinations input { width: 18px; height: 18px; flex: 0 0 18px; accent-color: #9c7942; }
+.channel-destinations span { min-width: 0; }
+.channel-recommendation { min-width: 0; }
+.channel-media-preparation { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: #705327; font-size: 13px; }
+.channel-recommendation-video { max-width: 100%; max-height: 240px; border-radius: 9px; }
+.channel-recommendation-management { min-width: 0; }
+.channel-recommendation-management > summary { padding: 12px; border: 1px solid #e8e1d5; border-radius: 10px; background: #fff; cursor: pointer; font-weight: 700; }
 .channel-info, .channel-warning { padding: 10px 12px; border-radius: 9px; background: #f8f2e5; color: #705327; font-size: 13px; line-height: 1.6; }
 .channel-preview-block { display: grid; gap: 8px; padding: 12px; border: 1px solid #eee6d8; border-radius: 10px; background: #faf8f3; }
 .channel-preview-block strong { color: #80602d; font-size: 13px; }

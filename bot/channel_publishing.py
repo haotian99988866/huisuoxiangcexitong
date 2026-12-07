@@ -5,6 +5,7 @@ import time
 import uuid
 import logging
 import json
+import hashlib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -70,6 +71,11 @@ def ensure_tables():
                 next_attempt DATETIME(6) NULL, error VARCHAR(255) NULL,
                 FOREIGN KEY (media_id) REFERENCES channel_publish_media(id)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""")
+            cur.execute("""CREATE TABLE IF NOT EXISTS channel_publish_recommendation_media (
+                media_id CHAR(32) PRIMARY KEY, state VARCHAR(16) NOT NULL,
+                file_name VARCHAR(80) NULL, next_attempt DATETIME(6) NULL, error VARCHAR(255) NULL,
+                FOREIGN KEY (media_id) REFERENCES channel_publish_media(id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""")
             cur.execute("""CREATE TABLE IF NOT EXISTS channel_publish_jobs (
                 post_id CHAR(32) NOT NULL, channel_key VARCHAR(32) NOT NULL,
                 state VARCHAR(16) NOT NULL, message_id BIGINT NULL,
@@ -85,6 +91,11 @@ def ensure_tables():
                 post_id CHAR(32) NOT NULL, owner_id BIGINT NOT NULL,
                 selected TEXT NOT NULL, preview TEXT NULL,
                 PRIMARY KEY (post_id,owner_id),
+                FOREIGN KEY (post_id) REFERENCES channel_publish_posts(id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""")
+            cur.execute("""CREATE TABLE IF NOT EXISTS channel_publish_operations (
+                post_id CHAR(32) PRIMARY KEY, owner_id BIGINT NOT NULL,
+                request_hash CHAR(64) NOT NULL, result JSON NOT NULL,
                 FOREIGN KEY (post_id) REFERENCES channel_publish_posts(id)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""")
         conn.commit()
@@ -522,6 +533,155 @@ def publish(data, owner):
         conn.close()
 
 
+def _unified_payload(data):
+    post_id = valid_id(data.get("id"))
+    title, body = _text(data.get("title"), data.get("body"))
+    to_channels, to_recommendation = data.get("to_channels"), data.get("to_recommendation")
+    if type(to_channels) is not bool or type(to_recommendation) is not bool or not (to_channels or to_recommendation):
+        raise ValueError("请选择至少一个发布位置")
+    channels = _publish_channels(data, allow_empty=not to_channels)
+    if not to_channels and channels:
+        raise ValueError("未选择频道发布时不能指定目标频道")
+    selection = _publish_channels({"channels": data.get("expected_selection")}, allow_empty=True)
+    if to_channels and channels != selection:
+        raise ValueError("频道选择已变化，请重新预览")
+    expected = data.get("expected_draft")
+    if not isinstance(expected, dict) or set(expected) != {"title", "body"}:
+        raise ValueError("草稿核对信息无效")
+    recommendation = data.get("recommendation") if to_recommendation else None
+    if to_recommendation:
+        if not isinstance(recommendation, dict) or set(recommendation) != {"media_id", "kind", "starts_at", "ends_at"}:
+            raise ValueError("推荐设置无效")
+        valid_id(recommendation["media_id"])
+    return {"id": post_id, "title": title, "body": body, "channels": channels,
+            "to_channels": to_channels, "to_recommendation": to_recommendation,
+            "expected_selection": selection, "expected_draft": expected, "recommendation": recommendation}
+
+
+def _prepare_unified_recommendation(payload, owner):
+    import venue_recommendations
+    details = payload["recommendation"]
+    media = recommendation_media(payload["id"], details["media_id"], owner)
+    if media["state"] != "ready":
+        raise ValueError(media.get("error") or "推荐媒体正在准备，请稍后刷新重试")
+    path = media["path"]
+    limit = venue_recommendations.MAX_IMAGE_BYTES if media["kind"] == "photo" else venue_recommendations.MAX_MEDIA_BYTES
+    with path.open("rb") as file:
+        raw = file.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError("推荐媒体超过大小限制")
+    recommendation = {
+        "id": payload["id"], "request_id": payload["id"], "venue_id": 2, "revision": 0,
+        "kind": details["kind"], "title": payload["title"], "description": payload["body"],
+        "starts_at": details["starts_at"], "ends_at": details["ends_at"],
+        "enabled": True, "confirmed": True,
+    }
+    return venue_recommendations.prepare_save(recommendation, raw, path.name)
+
+
+def _check_unified_draft(cur, payload, owner):
+    media_ids = _ready_media(cur, payload["id"], owner)
+    _check_choice(cur, owner, payload["id"], payload["expected_selection"])
+    cur.execute("SELECT title,body FROM channel_publish_posts WHERE id=%s", (payload["id"],))
+    draft = cur.fetchone()
+    if payload["expected_draft"] != {"title": draft["title"], "body": draft["body"]}:
+        raise ValueError("草稿内容已变化，请刷新后重新预览")
+    if payload["to_channels"]:
+        _check_channels(cur, payload["channels"])
+    if payload["to_recommendation"] and payload["recommendation"]["media_id"] not in media_ids:
+        raise ValueError("推荐媒体已变化，请刷新后重新选择")
+    return media_ids
+
+
+def preview_unified(data, owner):
+    payload = _unified_payload(data)
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            media_ids = _check_unified_draft(cur, payload, owner)
+    finally:
+        conn.close()
+    if payload["to_recommendation"]:
+        _prepare_unified_recommendation(payload, owner)
+    return {**payload, "media_ids": media_ids,
+            "caption": caption(payload["title"], payload["body"], payload["id"], bool(media_ids))
+            if payload["to_channels"] else None}
+
+
+def publish_unified(data, owner):
+    import venue_recommendations
+    payload = _unified_payload(data)
+    media_ids = data.get("expected_media_ids")
+    if data.get("confirmed") is not True or not isinstance(media_ids, list) or any(
+            not isinstance(item, str) or not re.fullmatch(r"[0-9a-f]{32}", item) for item in media_ids):
+        raise ValueError("请先核对内容和媒体并确认发布")
+    digest = hashlib.sha256(json.dumps({**payload, "expected_media_ids": media_ids},
+                                       sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+    def replay(cur):
+        cur.execute("SELECT owner_id,request_hash,result FROM channel_publish_operations WHERE post_id=%s", (payload["id"],))
+        existing = cur.fetchone()
+        if existing:
+            if existing["owner_id"] != owner or existing["request_hash"] != digest:
+                raise ValueError("该草稿已发布或内容已变化，请核对发布状态")
+            return {**json.loads(existing["result"]), "replayed": True}
+        return None
+
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            existing = replay(cur)
+        if existing:
+            return existing
+    finally:
+        conn.close()
+    try:
+        prepared = _prepare_unified_recommendation(payload, owner) if payload["to_recommendation"] else None
+    except ValueError:
+        conn = get_conn()
+        try:
+            with conn.cursor() as cur:
+                existing = replay(cur)
+            if existing:
+                return existing
+        finally:
+            conn.close()
+        raise
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT id FROM channel_publish_posts WHERE id=%s AND owner_id=%s FOR UPDATE",
+                        (payload["id"], owner))
+            if not cur.fetchone():
+                raise ValueError("草稿不存在或无权操作")
+            existing = replay(cur)
+            if existing:
+                return existing
+            actual_media = _check_unified_draft(cur, payload, owner)
+            if actual_media != media_ids:
+                raise ValueError("媒体已发生变化，请刷新草稿并重新预览")
+            if prepared:
+                venue_recommendations.save_prepared(cur, prepared, owner)
+            now = _now()
+            state = "published" if payload["to_channels"] else "recommendation"
+            cur.execute("UPDATE channel_publish_posts SET state=%s,updated_at=%s WHERE id=%s",
+                        (state, now, payload["id"]))
+            for key in payload["channels"]:
+                cur.execute("""INSERT INTO channel_publish_jobs(post_id,channel_key,state,updated_at)
+                    VALUES(%s,%s,'pending',%s)""", (payload["id"], key, now))
+            result = {"ok": True, "id": payload["id"], "to_channels": payload["to_channels"],
+                      "to_recommendation": payload["to_recommendation"]}
+            cur.execute("""INSERT INTO channel_publish_operations(post_id,owner_id,request_hash,result)
+                VALUES(%s,%s,%s,%s)""", (payload["id"], owner, digest, json.dumps(result)))
+        conn.commit()
+        return result
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
 def _serialize(row, jobs):
     urls = [_channel_url(j["chat_id"], j["username"], j["message_id"])
             for j in jobs if j["state"] == "sent" and j["chat_id"] and j["message_id"]]
@@ -622,6 +782,85 @@ def draft_photo(post_id, media_id, owner):
     except Exception:
         conn.rollback()
         raise
+    finally:
+        conn.close()
+
+
+def recommendation_media(post_id, media_id, owner):
+    post_id, media_id = valid_id(post_id), valid_id(media_id)
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            _owned_draft(cur, post_id, owner)
+            cur.execute("""SELECT m.kind,m.file_name,m.telegram_file_id,c.state,c.file_name AS cached_name,c.error
+                FROM channel_publish_media m LEFT JOIN channel_publish_recommendation_media c ON c.media_id=m.id
+                WHERE m.id=%s AND m.post_id=%s""", (media_id, post_id))
+            row = cur.fetchone()
+            if not row:
+                raise ValueError("所选推荐媒体不存在")
+            if row["file_name"]:
+                name = row["file_name"]
+            elif row["kind"] == "photo":
+                name = f"{media_id}.preview.jpg"
+            else:
+                name = row["cached_name"]
+            if name and not re.fullmatch(r"[0-9a-f]{32}\.(?:jpg|jpeg|png|webp|mp4|webm|preview\.jpg|recommendation\.(?:mp4|webm))", name):
+                raise RuntimeError("推荐媒体存储记录无效")
+            path = storage_dir() / name if name else None
+            if path and path.is_file():
+                import venue_recommendations
+                limit = venue_recommendations.MAX_IMAGE_BYTES if row["kind"] == "photo" else venue_recommendations.MAX_MEDIA_BYTES
+                if path.stat().st_size > limit:
+                    raise ValueError(f"推荐{'照片不能超过5MB' if row['kind'] == 'photo' else '视频不能超过20MB'}，请选择其他媒体")
+                return {"state": "ready", "path": path, "kind": row["kind"]}
+            if not row["telegram_file_id"]:
+                raise ValueError("推荐媒体文件不存在，请重新上传")
+            if row["kind"] == "photo":
+                cur.execute("""INSERT INTO channel_publish_photo_cache(media_id,state,next_attempt,error)
+                    VALUES(%s,'queued',%s,NULL) ON DUPLICATE KEY UPDATE
+                    next_attempt=IF(state='ready',VALUES(next_attempt),next_attempt),
+                    state=IF(state='ready','queued',state)""", (media_id, _now()))
+                cur.execute("SELECT state,error FROM channel_publish_photo_cache WHERE media_id=%s", (media_id,))
+                state = cur.fetchone()
+            else:
+                cur.execute("""INSERT INTO channel_publish_recommendation_media(media_id,state,next_attempt)
+                    VALUES(%s,'queued',%s) ON DUPLICATE KEY UPDATE
+                    next_attempt=IF(state='ready',VALUES(next_attempt),next_attempt),
+                    state=IF(state='ready','queued',state)""", (media_id, _now()))
+                cur.execute("SELECT state,error FROM channel_publish_recommendation_media WHERE media_id=%s", (media_id,))
+                state = cur.fetchone()
+        conn.commit()
+        return {"state": state["state"], "error": state["error"], "kind": row["kind"]}
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def pending_recommendation_video():
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""SELECT m.id,m.telegram_file_id FROM channel_publish_recommendation_media c
+                JOIN channel_publish_media m ON m.id=c.media_id
+                JOIN channel_publish_posts p ON p.id=m.post_id
+                WHERE p.state='draft' AND m.kind='video' AND m.telegram_file_id IS NOT NULL
+                  AND c.state IN ('queued','failed') AND c.next_attempt<=%s
+                ORDER BY c.next_attempt,m.created_at,m.id LIMIT 1""", (_now(),))
+            return cur.fetchone()
+    finally:
+        conn.close()
+
+
+def finish_recommendation_video(media_id, name=None, error=None):
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""UPDATE channel_publish_recommendation_media SET state=%s,file_name=%s,next_attempt=%s,error=%s
+                WHERE media_id=%s""", ("failed" if error else "ready", name,
+                                       _now() + timedelta(hours=1) if error else None, error, valid_id(media_id)))
+        conn.commit()
     finally:
         conn.close()
 
