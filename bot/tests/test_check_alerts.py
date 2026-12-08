@@ -52,6 +52,28 @@ class CheckAlertTests(unittest.TestCase):
         self.assertIn("https://maps.google.com/maps?q=10.6,103.5", clean)
         self.assertNotIn("联系我们", clean)
 
+    def test_explicit_police_building_operations_are_relevant(self):
+        for text in (
+            "#群友爆料：距离金边这个公寓 被警察占领了 现在不准人下楼了 住这里的兄弟注意‼️",
+            "警方突查公寓",
+            "警察封楼，暂时不准下楼",
+            "憲兵封鎖酒店",
+            "警方搜查宿舍",
+            "#网友投稿 某公寓2 很多宪兵 请注意❗️",
+            "附近有警察，请大家注意",
+        ):
+            with self.subTest(text=text):
+                self.assertTrue(check_alerts.relevant(text))
+        for text in (
+            "公寓出租，欢迎看房",
+            "警察在公寓门口吃饭",
+            "酒店重新装修，暂不营业",
+            "公寓今晚不准下楼",
+            "很多宪兵参加庆典",
+        ):
+            with self.subTest(text=text):
+                self.assertFalse(check_alerts.relevant(text))
+
     def test_authorized_start_is_cambodia_midnight(self):
         self.assertEqual(check_alerts.START_AT, datetime(2026, 12, 4, 17, tzinfo=timezone.utc))
 
@@ -124,9 +146,11 @@ class CheckAlertWorkerTests(unittest.IsolatedAsyncioTestCase):
         ingest.prepare_navigation(store)
         store.enqueue(ingest.SOURCE_ID, ingest.QUEUE, [10, 11], check_alerts.START_AT.timestamp())
         job = store.pending(ingest.SOURCE_ID, ingest.QUEUE)
+        report = "距离金边这个公寓被警察占领了，现在不准人下楼了"
+        caption = report + "\n电话：+855 12 345 678\n联系 @some_contact\n邮箱：tips@example.com"
         messages = [SimpleNamespace(id=ident, noforwards=False, date=check_alerts.START_AT,
-                    grouped_id=7, message="西港查车" if ident == 10 else "", entities=[],
-                    media=object(), photo=True, video=False, gif=False, reply_to=None)
+                    grouped_id=7, message=caption if ident == 10 else "", entities=[],
+                    media=object(), photo=ident == 10, video=ident == 11, gif=False, reply_to=None)
                     for ident in (10, 11)]
         reader = SimpleNamespace(get_entity=AsyncMock(return_value=SimpleNamespace(id=ingest.SOURCE_ID, noforwards=False)),
                                  get_messages=AsyncMock(return_value=messages))
@@ -135,15 +159,19 @@ class CheckAlertWorkerTests(unittest.IsolatedAsyncioTestCase):
         async def request(operation):
             return await operation()
         store.request = request
-        media = [{"filename": "2-10.jpg"}, {"filename": "2-11.jpg"}]
+        media = [{"filename": "2-10.jpg"}, {"filename": "2-11.mp4"}]
         with patch.object(ingest, "complete_album", AsyncMock(return_value=messages)), \
                 patch.object(ingest, "download_post_media", AsyncMock(return_value=media)), \
-                patch.object(check_alerts, "save"), patch.object(check_alerts, "enable"):
+                patch.object(check_alerts, "save") as save, patch.object(check_alerts, "enable"):
             await ingest.publish(reader, bot, SimpleNamespace(id=ingest.SOURCE_ID),
                                  SimpleNamespace(id=ingest.TARGET_ID), store, job)
         self.assertEqual(bot.send_file.call_args.kwargs["caption"], ["", ""])
         self.assertNotIn("buttons", bot.send_file.call_args.kwargs)
-        self.assertIn("西港查车", bot.send_message.call_args.args[1])
+        self.assertEqual(save.call_args.args[2], report)
+        self.assertEqual(save.call_args.args[3], media)
+        self.assertIn(report, bot.send_message.call_args.args[1])
+        for contact in ("855", "some_contact", "tips@example.com"):
+            self.assertNotIn(contact, bot.send_message.call_args.args[1])
         self.assertEqual(len(bot.send_message.call_args.kwargs["buttons"]), 3)
         self.assertEqual(store.connection.execute(
             "SELECT message_id,status FROM check_alert_navigation").fetchone()[:], (27, "done"))
