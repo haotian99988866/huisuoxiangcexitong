@@ -38,6 +38,7 @@ export default function VenueList() {
   const requestedModule = searchParams.get('module')
   const deepVenueId = searchParams.get('venue')
   const deepStaffId = searchParams.get('staff')
+  const deepPersonId = searchParams.get('person')
   const deepAlbum = searchParams.get('album') === '1'
   const [isFullscreen, setIsFullscreen] = useState(() => Boolean(window.Telegram?.WebApp?.isFullscreen))
   useEffect(() => subscribeFullscreen(setIsFullscreen), [])
@@ -78,6 +79,13 @@ export default function VenueList() {
 
   useEffect(() => {
     if (!list.length || !requestedModule) return
+    const delivery = list.find(venue => venue.delivery_categories?.some(
+      category => String(category.id) === deepVenueId))
+    if (requestedModule === 'delivery' && delivery) {
+      setSelectedId(String(delivery.id))
+      setDeliveryCategoryId(deepVenueId)
+      return
+    }
     setSelectedId(current => {
       // 出勤完整版深链指定会所
       if (deepVenueId && list.some(venue => String(venue.id) === String(deepVenueId))) {
@@ -90,7 +98,7 @@ export default function VenueList() {
       if (!wantsDelivery && candidates.some(venue => String(venue.id) === lastVenueId)) return lastVenueId
       return String(pickHomeVenue(candidates)?.id || current)
     })
-  }, [requestedModule, list, setSelectedId, lastVenueId, deepVenueId])
+  }, [requestedModule, list, setSelectedId, lastVenueId, deepVenueId, setDeliveryCategoryId])
 
   useEffect(() => {
     if (deepAlbum) setShowStaffArchive(true)
@@ -367,6 +375,7 @@ export default function VenueList() {
                 photoFirst
                 attendanceOnly={!showStaffArchive}
                 onBrowseAlbum={() => setShowStaffArchive(true)}
+                openPersonId={deepPersonId}
               />
               : <StaffGallery
                 key={`${selectedVenue.id}-${showStaffArchive}-${deepStaffId || ''}`}
@@ -378,7 +387,7 @@ export default function VenueList() {
               />
             : hasStaffArchive && showStaffArchive
             ? isDelivery
-              ? <DeliveryArchive key={deliveryCategoryKey(selectedVenue)} venue={selectedVenue} />
+              ? <DeliveryArchive key={deliveryCategoryKey(selectedVenue)} venue={selectedVenue} openPersonId={deepPersonId} />
               : <StaffGallery key={selectedVenue.id} venue={selectedVenue} openStaffId={deepStaffId} />
             : <>
           {isDeliveryDayShift || Array.isArray(selectedVenue.delivery_posts) ? (

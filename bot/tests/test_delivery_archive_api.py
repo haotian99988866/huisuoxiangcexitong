@@ -36,7 +36,7 @@ class DeliveryArchiveTests(unittest.TestCase):
                 self.row(1, 1)]
         result = self.catalog(rows)
         self.assertEqual([person["id"] for person in result["people"]], [4, 2, 1])
-        self.assertFalse(result["people"][1]["on_duty"])
+        self.assertTrue(result["people"][1]["on_duty"])
         self.assertTrue(result["people"][2]["on_duty"])
         self.assertEqual(set(result["people"][2]), {"id", "media", "on_duty", "attendance_overlay"})
         self.assertEqual(result["people"][2]["media"], [{"id": 1, "type": "photo"}])
@@ -63,11 +63,22 @@ class DeliveryArchiveTests(unittest.TestCase):
             "provisional": True, "description": "公开介绍",
         }])
 
-    def test_pending_videos_and_historical_photos_do_not_create_duty_cards(self):
+    def test_pending_video_uses_temporary_duty_card_but_historical_photo_does_not(self):
         old_photo = self.row(1, None)
         old_photo["created_at"] = datetime(2026, 11, 3, 20)
         result = self.catalog([self.row(2, None, kind="video"), old_photo])
-        self.assertEqual(result["provisional"], [])
+        self.assertEqual(result["provisional"], [{
+            "id": "m2", "media": [{"id": 2, "type": "video"}],
+            "on_duty": True, "attendance_overlay": "待关联档案",
+            "provisional": True, "description": "",
+        }])
+
+    def test_archive_only_standalone_video_is_not_counted_as_duty_in_any_delivery_category(self):
+        video = self.row(1, 10, kind="video")
+        for venue in (7, 8, 9):
+            with self.subTest(venue=venue):
+                self.assertTrue(self.catalog([video], venue)["people"][0]["on_duty"])
+                self.assertFalse(self.catalog([{**video, "archive_only": True}], venue)["people"][0]["on_duty"])
 
     def test_split_profiles_do_not_expose_video_from_historically_flagged_album(self):
         photo = self.row(1, 10, age=17)

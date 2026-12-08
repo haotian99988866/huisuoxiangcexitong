@@ -25,6 +25,7 @@ import AppNavigation from './components/AppNavigation'
 import MusicPlayer from './components/MusicPlayer'
 import { isTenantEntry } from './utils/tenant'
 import { botServiceRoutes, modules, serviceFeeds } from './utils/modules'
+import { deliveryArchivePath } from './utils/deliveryArchiveLink'
 import TenantGate from './components/TenantGate'
 import AnalyticsTracker from './components/AnalyticsTracker'
 import './App.css'
@@ -39,6 +40,11 @@ function StartParamRedirect() {
     if (applied.current) return
     applied.current = true
     const param = window.Telegram?.WebApp?.initDataUnsafe?.start_param
+    const archivePath = deliveryArchivePath(param)
+    if (archivePath) {
+      navigate(archivePath, { replace: true })
+      return
+    }
     if (/^customer_-?[1-9]\d{0,15}$/.test(param || '') && Number.isSafeInteger(Number(param.slice(9)))) {
       navigate(`/admin?customer=${param.slice(9)}`, { replace: true })
       return

@@ -1,13 +1,19 @@
 """Durable, quiet-window delivery album registration using exact media matches."""
 import logging
+import os
 import threading
 
 import pymysql
+from telebot import apihelper
 
 from db import get_conn
 
 logger = logging.getLogger(__name__)
 QUIET_SECONDS = 30
+
+
+def unmatched_notices_enabled():
+    return os.getenv("DELIVERY_UNMATCHED_NOTICES_ENABLED") == "1"
 
 
 def ensure_tables(cur):
@@ -37,6 +43,14 @@ def ensure_tables(cur):
             INDEX idx_delivery_ingest_pending (status,received_at)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     """)
+    for column, definition in (
+        ("notice_status", "VARCHAR(16) NOT NULL DEFAULT 'none'"),
+        ("notice_error", "VARCHAR(64) NULL"),
+        ("notice_retry_at", "DATETIME(6) NULL"),
+    ):
+        cur.execute(f"SHOW COLUMNS FROM delivery_ingest_jobs LIKE '{column}'")
+        if cur.fetchone() is None:
+            cur.execute(f"ALTER TABLE delivery_ingest_jobs ADD COLUMN {column} {definition}")
 
 
 def enqueue(cur, venue_id, channel_id, message_id, group_id):
@@ -89,15 +103,19 @@ def register_rows(cur, rows):
     captioned = any((row.get("caption") or "").strip() for row in rows)
     units = [rows] if captioned else [[row] for row in rows]
     conflicts = []
+    unmatched = False
     for unit in units:
         owners, age = _existing_people(cur, unit)
         if len(owners) > 1:
             ids = ",".join(str(ident) for ident in sorted(owners))
             conflicts.append(f"素材对应多个档案：{ids}")
             status, person_id = "conflict", None
-        else:
+        elif owners or all(row.get("archive_only") for row in unit) or not unmatched_notices_enabled():
             status = "ready"
             person_id = next(iter(owners)) if owners else _ensure_person(cur, unit[0])
+        else:
+            unmatched = True
+            status, person_id = "unmatched", None
         for row in unit:
             # Conflicts stay provisional; do not merge existing personnel or CRM identities.
             cur.execute("""
@@ -106,7 +124,11 @@ def register_rows(cur, rows):
                 WHERE id=%s
             """, (person_id if status == "ready" else row.get("person_id"),
                   status, age, age, age, row["id"]))
-    return "; ".join(conflicts) or None
+    if conflicts:
+        return "conflict", "; ".join(conflicts)
+    if unmatched:
+        return "unmatched", "未匹配人员档案，请在后台建立或关联档案"
+    return "done", None
 
 
 def process_job(job):
@@ -139,13 +161,21 @@ def process_job(job):
             rows = cur.fetchall()
             if not rows:
                 raise ValueError("Delivery ingestion job has no media")
-            error = register_rows(cur, rows)
+            status, error = register_rows(cur, rows)
+            needs_notice = unmatched_notices_enabled() and status in {"unmatched", "conflict"} and any(
+                not row.get("archive_only") for row in rows
+            )
+            notice_status = current["notice_status"]
+            if needs_notice and notice_status in {"none", "cancelled"}:
+                notice_status = "queued"
+            elif not needs_notice and notice_status == "queued":
+                notice_status = "cancelled"
             cur.execute("""
-                UPDATE delivery_ingest_jobs SET status=%s,error=%s,retry_at=NULL
+                UPDATE delivery_ingest_jobs SET status=%s,error=%s,retry_at=NULL,notice_status=%s
                 WHERE venue_id=%s AND channel_id=%s AND job_key=%s
-            """, ("conflict" if error else "done", error, *key))
+            """, (status, error, notice_status, *key))
         conn.commit()
-        if error:
+        if status == "conflict":
             logger.warning("Delivery album ownership conflict venue=%s key=%s: %s",
                            job["venue_id"], job["job_key"], error)
         return True
@@ -215,8 +245,9 @@ def resolve_media(venue_id, media_ids, target_id, actor_id):
                             and (target_id is None or target_id in assigned))
             if already_done:
                 return {"person_id": rows[0]["person_id"], "resolved": True}
-            if any(row["ingest_status"] != "conflict" or row["person_id"] is not None for row in rows):
-                raise ValueError("仅能处理尚未关联档案的冲突媒体，请刷新核对")
+            if any(row["ingest_status"] not in {"conflict", "unmatched"}
+                   or row["person_id"] is not None for row in rows):
+                raise ValueError("仅能处理尚未关联档案的待建档或冲突媒体，请刷新核对")
             if target_id is not None:
                 cur.execute("SELECT id FROM delivery_people WHERE id=%s AND venue_id=%s "
                             "AND deleted_at IS NULL AND merged_into_id IS NULL "
@@ -233,6 +264,17 @@ def resolve_media(venue_id, media_ids, target_id, actor_id):
             cur.execute("""INSERT INTO delivery_person_audit(person_id,actor_id,action,details)
                 VALUES (%s,%s,'media_linked',%s)""",
                         (target_id, actor_id, "media_ids=" + ",".join(map(str, media_ids))))
+            cur.execute("""
+                UPDATE delivery_ingest_jobs j SET status='done',
+                    notice_status=IF(notice_status='queued','cancelled',notice_status),error=NULL
+                WHERE j.venue_id=%s AND j.status IN ('unmatched','conflict')
+                  AND NOT EXISTS (
+                    SELECT 1 FROM delivery_media m
+                    WHERE m.venue_id=j.venue_id AND m.channel_id=j.channel_id
+                      AND IF(j.media_group_id IS NULL,m.message_id=j.message_id,
+                             m.media_group_id=j.media_group_id)
+                      AND m.ingest_status<>'ready')
+            """, (venue_id,))
         conn.commit()
         return {"person_id": target_id, "resolved": True}
     except Exception:
@@ -242,12 +284,99 @@ def resolve_media(venue_id, media_ids, target_id, actor_id):
         conn.close()
 
 
-def start_worker():
+def deliver_notices(bot):
+    if not unmatched_notices_enabled():
+        return
+    from premium_balance import manual_owner
+
+    conn = get_conn()
+    locked = False
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT GET_LOCK('delivery_ingest_notices',0) AS acquired")
+            locked = bool(cur.fetchone()["acquired"])
+            if not locked:
+                return
+            cur.execute("""SELECT MAX(notice_retry_at)>NOW(6) AS blocked
+                FROM delivery_ingest_jobs WHERE notice_error='Telegram429'""")
+            if cur.fetchone()["blocked"]:
+                return
+            cur.execute("""
+                SELECT j.*,v.name AS venue_name FROM delivery_ingest_jobs j
+                JOIN venues v ON v.id=j.venue_id
+                WHERE j.notice_status='queued' AND j.status IN ('unmatched','conflict')
+                  AND EXISTS (
+                    SELECT 1 FROM delivery_media m
+                    WHERE m.venue_id=j.venue_id AND m.channel_id=j.channel_id
+                      AND IF(j.media_group_id IS NULL,m.message_id=j.message_id,
+                             m.media_group_id=j.media_group_id)
+                      AND m.person_id IS NULL AND m.archive_only=FALSE
+                      AND m.ingest_status IN ('unmatched','conflict'))
+                ORDER BY j.received_at LIMIT 10 FOR UPDATE
+            """)
+            jobs = cur.fetchall()
+            if not jobs:
+                return
+            owner = manual_owner()
+            for job in jobs:
+                cur.execute("""UPDATE delivery_ingest_jobs SET notice_status='uncertain',
+                    notice_error='Interrupted' WHERE venue_id=%s AND channel_id=%s AND job_key=%s""",
+                            (job["venue_id"], job["channel_id"], job["job_key"]))
+        conn.commit()
+        lines = []
+        for job in jobs:
+            channel = str(job["channel_id"]).removeprefix("-100")
+            label = "归属冲突" if job["status"] == "conflict" else "未匹配档案"
+            lines.append(f"• {job['venue_name']} · {label}\n"
+                         f"https://t.me/c/{channel}/{job['message_id']}")
+        text = ("外送人员档案待维护\n\n" + "\n\n".join(lines)
+                + "\n\n未自动建立新档案。请打开小程序「管理台 → 人员」，选择对应外送分类，"
+                "在“待归档素材”中建立新档案或关联已有档案。"
+                "\n仅按相同素材匹配，不做人脸识别；同一人更换全新照片或视频也可能需要关联。"
+                "\n如已处理请忽略。")
+        status, error, delay = "sent", None, None
+        try:
+            bot.send_message(owner, text, parse_mode=None, disable_web_page_preview=True)
+        except apihelper.ApiTelegramException as exc:
+            if exc.error_code == 429:
+                status, error = "queued", "Telegram429"
+                delay = max(5, int(exc.result_json.get("parameters", {}).get("retry_after", 30)) + 1)
+                logger.warning("Delivery archive notice rate limited; wait %ss", delay)
+            else:
+                status, error = "failed", f"Telegram{exc.error_code}"
+                logger.exception("Delivery archive notice rejected")
+        except (apihelper.ApiException, OSError) as exc:
+            status, error = "uncertain", type(exc).__name__
+            logger.exception("Delivery archive notice outcome unconfirmed; not retrying")
+        with conn.cursor() as cur:
+            for job in jobs:
+                cur.execute("""UPDATE delivery_ingest_jobs SET notice_status=%s,notice_error=%s
+                    WHERE venue_id=%s AND channel_id=%s AND job_key=%s""",
+                            (status, error, job["venue_id"], job["channel_id"], job["job_key"]))
+            if delay is not None:
+                cur.execute("""UPDATE delivery_ingest_jobs
+                    SET notice_retry_at=DATE_ADD(NOW(6),INTERVAL %s SECOND)
+                    WHERE notice_error='Telegram429'""", (delay,))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        try:
+            if locked:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT RELEASE_LOCK('delivery_ingest_notices')")
+        finally:
+            conn.close()
+
+
+def start_worker(bot):
     def run():
         while True:
             try:
                 process_pending()
-            except pymysql.MySQLError:
+                deliver_notices(bot)
+            except (pymysql.MySQLError, ValueError, RuntimeError):
                 logger.exception("Delivery ingestion queue unavailable")
             if stop.wait(5):
                 return

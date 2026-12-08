@@ -42,11 +42,16 @@ class DeliveryCustomerDutyTests(unittest.TestCase):
             with self.subTest(member=value):
                 self.assertFalse(delivery.eligible(value))
 
-    def test_night_photo_only_after_subscription_and_window_boundaries(self):
+    def test_night_photos_and_videos_obey_subscription_and_window_boundaries(self):
         subscription = START + timedelta(hours=1)
         self.assertEqual(delivery.published_at(member(), START, END, subscription), START + timedelta(hours=2))
         self.assertEqual(delivery.published_at(member([media(age=None)]), START, END, subscription), START + timedelta(hours=2))
-        for rows in ([media(kind="video")], [media(age=17)],
+        self.assertEqual(delivery.published_at(member([media(kind="video")]), START, END, subscription),
+                         START + timedelta(hours=2))
+        for rows in ([media(age=17)], [media(kind="video", age=17)],
+                     [media(kind="video", archive_only=True)],
+                     [media(kind="video", created_at=END)],
+                     [media(kind="video", created_at=subscription)],
                      [media(created_at=START - timedelta(seconds=1))],
                      [media(created_at=END)], [media(created_at=subscription)]):
             with self.subTest(rows=rows):
@@ -54,6 +59,15 @@ class DeliveryCustomerDutyTests(unittest.TestCase):
         self.assertEqual(delivery.published_at(member([media(created_at=START)]), START, END), START)
         day = START.replace(hour=6)
         self.assertIsNone(delivery.published_at(member([media(created_at=day + timedelta(hours=1))]), day, START))
+        self.assertIsNone(delivery.published_at(
+            member([media(kind="video", created_at=day + timedelta(hours=1))]), day, START))
+
+    def test_exact_video_republication_updates_attendance_without_duplicating_archive(self):
+        rows = [media(2, kind="video", file_unique_id="same"),
+                media(1, kind="video", file_unique_id="same", archive_only=True,
+                      created_at=START - timedelta(days=1))]
+        self.assertEqual(member(rows)["public_media"], [{"id": 2, "type": "video"}])
+        self.assertEqual(delivery.published_at(member(rows), START, END), START + timedelta(hours=2))
 
     def test_repeated_photos_use_latest_public_photo_for_attendance(self):
         rows = [media(2, file_unique_id="same", image_hash="1234567890abcdef"),
@@ -93,12 +107,14 @@ class DeliveryCustomerDutyTests(unittest.TestCase):
         self.assertFalse(delivery.eligible(member(rows)))
 
     def test_pending_exact_republication_does_not_cancel_eligibility_or_notify_early(self):
-        rows = [media(2, ingest_status="pending", file_unique_id="same"),
-                media(1, file_unique_id="same", created_at=START - timedelta(days=1))]
-        self.assertTrue(delivery.eligible(member(rows)))
-        self.assertIsNone(delivery.published_at(member(rows), START, END))
-        rows[0]["ingest_status"] = "ready"
-        self.assertEqual(delivery.published_at(member(rows), START, END), START + timedelta(hours=2))
+        for kind in ("photo", "video"):
+            with self.subTest(kind=kind):
+                rows = [media(2, kind=kind, ingest_status="pending", file_unique_id="same"),
+                        media(1, kind=kind, file_unique_id="same", created_at=START - timedelta(days=1))]
+                self.assertTrue(delivery.eligible(member(rows)))
+                self.assertIsNone(delivery.published_at(member(rows), START, END))
+                rows[0]["ingest_status"] = "ready"
+                self.assertEqual(delivery.published_at(member(rows), START, END), START + timedelta(hours=2))
 
     @patch.object(delivery, "get_conn")
     @patch.object(delivery, "current_shift_window", return_value=WINDOW)
@@ -114,7 +130,7 @@ class DeliveryCustomerDutyTests(unittest.TestCase):
         self.assertEqual(result["states"]["12"]["revision"], 4)
         self.assertEqual(result["states"]["12"]["cover"], 1)
         self.assertIsNone(result["states"]["14"]["cover"])
-        self.assertIsNone(result["states"]["14"]["published_at"])
+        self.assertEqual(result["states"]["14"]["published_at"], str(START + timedelta(hours=2)))
         self.assertEqual(cur.execute.call_count, 2)
         self.assertEqual(cur.execute.call_args.args[1], (7, 99))
         query = cur.execute.call_args_list[0].args[0]
@@ -232,6 +248,12 @@ class DeliveryCustomerDutyTests(unittest.TestCase):
         status = next(call for call in cur.execute.call_args_list if "SET status=%s,sent_at" in call.args[0])
         self.assertEqual(status.args[1][0], "sent")
         self.assertGreaterEqual(conn.commit.call_count, 3)
+
+    def test_ready_standalone_video_uses_existing_duty_reminder_but_archive_video_does_not(self):
+        _, _, bot = self.run_delivery(member([media(kind="video", ingest_status="ready")]))
+        bot.send_message.assert_called_once()
+        _, _, bot = self.run_delivery(member([media(kind="video", archive_only=True)]))
+        bot.send_message.assert_not_called()
 
     def test_worker_rechecks_cancelled_or_deleted_person_before_send(self):
         for person in (member(deleted_at=START), member(consent_status="withdrawn"),

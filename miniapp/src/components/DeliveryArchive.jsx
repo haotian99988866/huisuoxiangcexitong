@@ -11,15 +11,17 @@ import PhotoSkeleton from './media/PhotoSkeleton'
 import NoticeCard from './media/NoticeCard'
 import { deliveryAttendanceNotice } from '../utils/attendanceNotice'
 import { formatChannelMessageTime } from '../utils/venueHome'
+import { findArchivePerson } from '../utils/deliveryArchiveLink'
 import './StaffGallery.css'
 
-export default function DeliveryArchive({ venue, photoFirst = false, attendanceOnly = false, onBrowseAlbum }) {
+export default function DeliveryArchive({ venue, photoFirst = false, attendanceOnly = false, onBrowseAlbum, openPersonId }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
   const [selected, setSelected] = useState(null)
   const [mediaIndex, setMediaIndex] = useState(0)
   const touchStart = useRef(null)
+  const openedPerson = useRef(null)
   const subscription = useCustomerSubscriptions(venue.id, null, { delivery: true })
   const dutyLabel = person => {
     if (person.provisional) return '待关联档案'
@@ -73,6 +75,14 @@ export default function DeliveryArchive({ venue, photoFirst = false, attendanceO
     }, 60000)
     return () => clearInterval(timer)
   }, [selected])
+  const deepPerson = data && !attendanceOnly && openPersonId
+    ? findArchivePerson(data.people, openPersonId) : null
+  useEffect(() => {
+    if (!deepPerson || openedPerson.current === openPersonId) return
+    openedPerson.current = openPersonId
+    setMediaIndex(0)
+    setSelected(deepPerson)
+  }, [deepPerson, openPersonId])
   const people = [
     ...(data?.people || []),
     ...(attendanceOnly ? data?.provisional || [] : []),
@@ -95,6 +105,8 @@ export default function DeliveryArchive({ venue, photoFirst = false, attendanceO
       <button type="button" onClick={() => setAttempt(value => value + 1)}>刷新</button>
     </div>
     {error && <p role="alert" className="membership-error">{error}</p>}
+    {data && openPersonId && !attendanceOnly && !deepPerson
+      && <p role="status" className="staff-meta">该档案当前不可展示，可浏览其他公开档案。</p>}
     {!data && !error && <PhotoSkeleton count={photoFirst ? 6 : 4} columns={photoFirst ? 3 : 2} label="正在读取人员档案…" />}
     {data && <>
       {!photoFirst && <>

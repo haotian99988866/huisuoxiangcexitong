@@ -1595,7 +1595,9 @@ if __name__ == "__main__":
     from delivery_staff import ensure_tables as ensure_delivery_staff_tables
     ensure_delivery_staff_tables()
     from delivery_ingest import start_worker as start_delivery_ingest_worker
-    start_delivery_ingest_worker()
+    start_delivery_ingest_worker(bot)
+    from delivery_archive_buttons import start_worker as start_delivery_archive_button_worker
+    start_delivery_archive_button_worker(bot)
     from staff_archive import ensure_tables as ensure_staff_tables, start_worker as start_staff_worker
     ensure_staff_tables()
     ensure_massage_channel_tables()

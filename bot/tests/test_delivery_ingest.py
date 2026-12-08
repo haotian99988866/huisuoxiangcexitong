@@ -3,14 +3,33 @@ from datetime import datetime, timedelta
 import os
 from pathlib import Path
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 import uuid
 import pymysql
+from telebot import apihelper
 
 import db
 import delivery_ingest as ingest
 import delivery_staff
 from delivery_posts import build_delivery_posts, public_person_media, attendance_publication
+
+
+class DeferredNoticeGuardTests(unittest.TestCase):
+    @patch.dict(os.environ, {}, clear=True)
+    @patch.object(delivery_staff, "_ensure_person", return_value=42)
+    @patch.object(ingest, "_existing_people", return_value=(set(), None))
+    def test_default_preserves_automatic_registration(self, existing, create_person):
+        row = {"id": 1, "person_id": None, "archive_only": False, "caption": ""}
+        self.assertEqual(ingest.register_rows(MagicMock(), [row]), ("done", None))
+        create_person.assert_called_once()
+
+    @patch.dict(os.environ, {}, clear=True)
+    @patch.object(ingest, "get_conn")
+    def test_default_never_opens_notice_queue_or_sends_messages(self, get_conn):
+        bot = MagicMock()
+        ingest.deliver_notices(bot)
+        get_conn.assert_not_called()
+        bot.send_message.assert_not_called()
 
 
 @unittest.skipUnless(os.getenv("DELIVERY_MYSQL_TEST") == "1", "Requires opt-in isolated MySQL schema")
@@ -28,7 +47,7 @@ class DeliveryIngestMySQLTests(unittest.TestCase):
                 cur.execute(f"CREATE DATABASE `{cls.schema}`")
                 for table in cls.tables:
                     cur.execute(f"CREATE TABLE `{cls.schema}`.`{table}` LIKE `venue_db`.`{table}`")
-                cur.execute(f"CREATE TABLE `{cls.schema}`.venues (id INT PRIMARY KEY)")
+                cur.execute(f"CREATE TABLE `{cls.schema}`.venues (id INT PRIMARY KEY,name VARCHAR(80))")
             cls.admin.commit()
         except BaseException:
             cls.tearDownClass()
@@ -50,6 +69,9 @@ class DeliveryIngestMySQLTests(unittest.TestCase):
         return conn
 
     def setUp(self):
+        notice_flag = patch.dict(os.environ, {"DELIVERY_UNMATCHED_NOTICES_ENABLED": "1"})
+        notice_flag.start()
+        self.addCleanup(notice_flag.stop)
         self.patch_ingest = patch.object(ingest, "get_conn", side_effect=self.connection)
         self.patch_staff = patch.object(delivery_staff, "get_conn", side_effect=self.connection)
         self.patch_ingest.start()
@@ -62,24 +84,25 @@ class DeliveryIngestMySQLTests(unittest.TestCase):
                 ingest.ensure_tables(cur)
                 for table in (*self.tables, "delivery_ingest_jobs", "venues"):
                     cur.execute(f"DELETE FROM `{table}`")
-                cur.execute("INSERT INTO venues VALUES (7),(8),(9)")
+                cur.execute("INSERT INTO venues VALUES (7,'170'),(8,'180'),(9,'160')")
                 cur.execute("INSERT INTO delivery_people_state (id,photo_profile_version,archive_build_mode) VALUES (1,2,0)")
             conn.commit()
         finally:
             conn.close()
         self.number = 0
 
-    def add(self, unique, *, group=None, caption="", kind="photo", venue=7, age=None, stamp=None, image_hash=None):
+    def add(self, unique, *, group=None, caption="", kind="photo", venue=7, age=None, stamp=None,
+            image_hash=None, archive_only=True):
         self.number += 1
         conn = self.connection()
         try:
             with conn.cursor() as cur:
                 cur.execute("""INSERT INTO delivery_media
                     (venue_id,channel_id,message_id,media_group_id,media_type,file_id,
-                     file_unique_id,caption,age,created_at,ingest_status,image_hash)
-                    VALUES (%s,'test',%s,%s,%s,%s,%s,%s,%s,%s,'pending',%s)""",
+                     file_unique_id,caption,age,created_at,ingest_status,image_hash,archive_only)
+                    VALUES (%s,'test',%s,%s,%s,%s,%s,%s,%s,%s,'pending',%s,%s)""",
                             (venue, self.number, group, kind, "file-" + unique, unique, caption, age,
-                             stamp or datetime.now(), image_hash))
+                             stamp or datetime.now(), image_hash, archive_only))
                 ident = cur.lastrowid
                 ingest.enqueue(cur, venue, "test", self.number, group)
             conn.commit()
@@ -139,8 +162,9 @@ class DeliveryIngestMySQLTests(unittest.TestCase):
         self.add("video", group="old", kind="video", stamp=start - timedelta(days=1))
         self.settle()
         old_person = self.rows()[0]["person_id"]
-        newest = self.add("a", group="today", caption="新说明", stamp=start + timedelta(hours=1))
-        self.add("new", group="today", stamp=start + timedelta(hours=1))
+        newest = self.add("a", group="today", caption="新说明", stamp=start + timedelta(hours=1),
+                          archive_only=False)
+        self.add("new", group="today", stamp=start + timedelta(hours=1), archive_only=False)
         self.settle()
         rows = self.rows()
         self.assertEqual({row["person_id"] for row in rows}, {old_person})
@@ -312,3 +336,127 @@ class DeliveryIngestMySQLTests(unittest.TestCase):
                 self.assertEqual(cur.fetchone()["delivery_person_id"], owners["target"])
         finally:
             conn.close()
+
+    def sql(self, query, values=()):
+        conn = self.connection()
+        try:
+            with conn.cursor() as cur:
+                cur.execute(query, values)
+                result = cur.fetchall() if cur.description else []
+            conn.commit()
+            return result
+        finally:
+            conn.close()
+
+    def test_unknown_duty_media_wait_in_all_venues_and_notices_are_batched_once(self):
+        for venue in (7, 8, 9):
+            self.add(f"new-photo-{venue}", venue=venue, archive_only=False)
+            self.add(f"new-video-{venue}", venue=venue, kind="video", archive_only=False)
+        self.settle()
+        self.assertTrue(all(row["person_id"] is None and row["ingest_status"] == "unmatched"
+                            for row in self.rows()))
+        self.assertEqual(self.sql("SELECT COUNT(*) AS n FROM delivery_people")[0]["n"], 0)
+        bot = MagicMock()
+        with patch("premium_balance.manual_owner", return_value=123):
+            ingest.deliver_notices(bot)
+            ingest.deliver_notices(bot)
+        bot.send_message.assert_called_once()
+        recipient, text = bot.send_message.call_args.args
+        self.assertEqual(recipient, 123)
+        self.assertEqual(text.count("https://t.me/c/"), 6)
+        self.assertIn("未自动建立新档案", text)
+        self.assertEqual({row["notice_status"] for row in self.sql(
+            "SELECT notice_status FROM delivery_ingest_jobs")}, {"sent"})
+
+    def test_unknown_captioned_album_can_be_manually_created_and_notice_cancelled(self):
+        photo = self.add("unknown-photo", group="unknown", archive_only=False)
+        video = self.add("unknown-video", group="unknown", caption="同一人", kind="video",
+                         archive_only=False)
+        self.settle()
+        self.assertTrue(all(row["person_id"] is None for row in self.rows()))
+        resolved = ingest.resolve_media(7, [photo, video], None, 123)
+        self.assertEqual(ingest.resolve_media(7, [photo, video], None, 123), resolved)
+        self.assertEqual({row["person_id"] for row in self.rows()}, {resolved["person_id"]})
+        self.assertEqual(self.sql("SELECT status,notice_status FROM delivery_ingest_jobs"),
+                         [{"status": "done", "notice_status": "cancelled"}])
+        bot = MagicMock()
+        ingest.deliver_notices(bot)
+        bot.send_message.assert_not_called()
+
+    def test_manual_link_teaches_exact_match_without_creating_another_profile(self):
+        self.add("archive")
+        self.settle()
+        owner = self.rows()[0]["person_id"]
+        media_id = self.add("new-angle", kind="video", archive_only=False)
+        self.settle()
+        ingest.resolve_media(7, [media_id], owner, 123)
+        self.add("new-angle", kind="video", archive_only=False)
+        self.settle()
+        self.assertEqual({row["person_id"] for row in self.rows()}, {owner})
+        self.assertEqual(self.sql("SELECT COUNT(*) AS n FROM delivery_people")[0]["n"], 1)
+
+    def test_notice_timeout_is_persisted_before_send_and_not_resent_after_edit(self):
+        self.add("unknown", group="edit", archive_only=False)
+        self.settle()
+
+        def timeout(*args, **kwargs):
+            self.assertEqual(self.sql("SELECT notice_status FROM delivery_ingest_jobs"),
+                             [{"notice_status": "uncertain"}])
+            raise TimeoutError("unknown delivery")
+
+        bot = MagicMock()
+        bot.send_message.side_effect = timeout
+        with patch("premium_balance.manual_owner", return_value=123), \
+                self.assertLogs("delivery_ingest", level="ERROR"):
+            ingest.deliver_notices(bot)
+        self.sql("UPDATE delivery_ingest_jobs SET status='pending'")
+        self.settle()
+        ingest.deliver_notices(bot)
+        bot.send_message.assert_called_once()
+        self.assertEqual(self.sql("SELECT notice_status,notice_error FROM delivery_ingest_jobs"),
+                         [{"notice_status": "uncertain", "notice_error": "TimeoutError"}])
+
+    def test_notice_rate_limit_blocks_new_jobs_until_persistent_retry_time(self):
+        self.add("unknown", archive_only=False)
+        self.settle()
+        bot = MagicMock()
+        bot.send_message.side_effect = apihelper.ApiTelegramException(
+            "sendMessage", MagicMock(), {
+                "error_code": 429, "description": "Too Many Requests",
+                "parameters": {"retry_after": 60},
+            })
+        with patch("premium_balance.manual_owner", return_value=123), \
+                self.assertLogs("delivery_ingest", level="WARNING"):
+            ingest.deliver_notices(bot)
+        self.add("another", venue=9, archive_only=False)
+        self.settle()
+        ingest.deliver_notices(bot)
+        bot.send_message.assert_called_once()
+        self.sql("UPDATE delivery_ingest_jobs SET notice_retry_at=DATE_SUB(NOW(6),INTERVAL 1 SECOND)")
+        bot.send_message.side_effect = None
+        with patch("premium_balance.manual_owner", return_value=123):
+            ingest.deliver_notices(bot)
+        self.assertEqual(bot.send_message.call_count, 2)
+        self.assertEqual({row["notice_status"] for row in self.sql(
+            "SELECT notice_status FROM delivery_ingest_jobs")}, {"sent"})
+
+    def test_cleanup_keeps_unmatched_archive_and_conflict_media(self):
+        import data_cleanup
+        old = datetime.now() - timedelta(days=4)
+        for name in ("unmatched", "conflict", "pending", "legacy", "archive"):
+            self.add(name, archive_only=False, stamp=old)
+        self.settle()
+        self.sql("UPDATE delivery_media SET ingest_status='conflict' WHERE file_unique_id='conflict'")
+        self.sql("UPDATE delivery_media SET ingest_status='pending' WHERE file_unique_id='pending'")
+        self.sql("UPDATE delivery_media SET ingest_status='ready' WHERE file_unique_id IN ('legacy','archive')")
+        self.sql("UPDATE delivery_media SET archive_only=TRUE WHERE file_unique_id='archive'")
+        with patch.object(data_cleanup, "get_conn", side_effect=self.connection), \
+                patch.object(data_cleanup, "CLEANUP_TABLES", ("delivery_media",)), \
+                patch("staff_archive.sync"), patch.object(data_cleanup, "delete_old_visits", return_value=0), \
+                patch.object(data_cleanup, "delete_old_relays", return_value=0), \
+                patch.object(data_cleanup, "delete_old_push_logs", return_value=0), \
+                patch("customer_analytics.cleanup", return_value=0):
+            result = data_cleanup.cleanup_expired_data()
+        self.assertEqual(result["delivery_media"], 1)
+        self.assertEqual({row["file_unique_id"] for row in self.rows()},
+                         {"unmatched", "conflict", "pending", "archive"})

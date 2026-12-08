@@ -145,6 +145,6 @@ def attendance_publication(rows, media, start, end, shift):
     return max((
         row["created_at"] for row in rows
         if (row["id"] in visible_ids or visible_keys.intersection(exact_media_keys(row)))
-        and row["media_type"] == "photo" and not row.get("archive_only", False)
+        and row["media_type"] in {"photo", "video"} and not row.get("archive_only", False)
         and start <= row["created_at"] < end
     ), default=None)

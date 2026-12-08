@@ -24,6 +24,7 @@ CLEANUP_TABLES = (
 
 
 def cleanup_expired_data(retention_hours=RETENTION_HOURS):
+    from delivery_ingest import unmatched_notices_enabled
     from staff_archive import sync as sync_staff_archive
     sync_staff_archive()
     deleted = {}
@@ -31,7 +32,11 @@ def cleanup_expired_data(retention_hours=RETENTION_HOURS):
     try:
         with conn.cursor() as cursor:
             for table in CLEANUP_TABLES:
-                archive_guard = " AND person_id IS NULL" if table == "delivery_media" else ""
+                archive_guard = ""
+                if table == "delivery_media":
+                    archive_guard = " AND person_id IS NULL"
+                    if unmatched_notices_enabled():
+                        archive_guard += " AND archive_only=FALSE AND ingest_status='ready'"
                 cursor.execute(
                     f"DELETE FROM {table} "
                     "WHERE created_at < DATE_SUB(NOW(), INTERVAL %s HOUR)" + archive_guard,

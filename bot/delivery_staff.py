@@ -655,7 +655,8 @@ def admin_listing(venue_id):
                     person["description"] = descriptions.get(person["id"], "")
                     person["attachments"] = attachments.get(person["id"], [])
             cur.execute("""
-                SELECT m.id,m.person_id,m.media_type,m.message_id,m.channel_id,m.caption,m.ingest_status,j.error
+                SELECT m.id,m.person_id,m.media_type,m.message_id,m.channel_id,m.caption,m.ingest_status,
+                       j.error,j.notice_status,j.notice_error
                 FROM delivery_media m LEFT JOIN delivery_ingest_jobs j
                     ON j.venue_id=m.venue_id AND j.channel_id=m.channel_id
                     AND j.job_key=IF(m.media_group_id IS NULL,

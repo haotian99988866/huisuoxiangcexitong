@@ -251,24 +251,27 @@ export default function DeliveryStaffAdmin({ venue, archive = false }) {
       <h2>{archive ? '人员档案' : '人员概览'}</h2>
       <button type="button" disabled={Boolean(busy)} onClick={() => setAttempt(value => value + 1)}>刷新</button>
     </div>
-    {archive && <p className="staff-meta">有说明的媒体组归为一人；无说明的照片、视频分别建档。收到最后一条后等待至少30秒归档，相同素材复用档案，近似照片不自动认人。手动补充媒体和说明仅后台可见。</p>}
+    {archive && <p className="staff-meta">有说明的媒体组按一人匹配；无说明的照片、视频分别匹配。收到最后一条后等待至少30秒，相同素材关联已有档案；匹配不到则私聊提醒负责人，在下方手动建立或关联。近似照片不自动认人。手动补充媒体和说明仅后台可见。</p>}
     {error && !person && <p className="membership-error" role="alert">{error}</p>}
     {notice && !person && <p className="membership-notice" role="status">{notice}</p>}
     {!data && !error && <p role="status">正在读取人员档案…</p>}
     {data && <>
       {data.pending_media?.length > 0 && <section className="delivery-pending" aria-label="待归档媒体">
         <h3>待归档素材 · {data.pending_media.length} 条</h3>
-        <p className="staff-meta">正常接收会自动处理；归属冲突不会自动合并。仅勾选确认属于同一个人的未关联素材，每次最多10条。</p>
+        <p className="staff-meta">未匹配或归属冲突的素材不会自动建档、合并，也不会因过期清理而丢失。仅勾选确认属于同一个人的未关联素材，每次最多10条。</p>
         <div className="staff-grid">
           {data.pending_media.map(media => <div className="staff-card" key={media.id}>
             <label>
-              <input type="checkbox" disabled={Boolean(busy) || media.ingest_status !== 'conflict' || media.person_id !== null}
+              <input type="checkbox" disabled={Boolean(busy) || !['conflict', 'unmatched'].includes(media.ingest_status) || media.person_id !== null}
                 checked={selectedMedia.includes(media.id)}
                 onChange={event => setSelectedMedia(current => event.target.checked
                   ? [...current, media.id].slice(0, 10) : current.filter(id => id !== media.id))} />
               {media.media_type === 'video' ? '视频' : '照片'} #{media.id}
             </label>
             <p className="staff-meta">{media.error || '等待媒体组收齐并自动归档…'}</p>
+            {['failed', 'uncertain'].includes(media.notice_status) && <p className="staff-meta" role="status">
+              私聊提醒未确认，请直接在此处理（{media.notice_error || media.notice_status}）。
+            </p>}
             <a href={media.link} target="_blank" rel="noreferrer">查看频道原帖</a>
           </div>)}
         </div>
@@ -284,7 +287,7 @@ export default function DeliveryStaffAdmin({ venue, archive = false }) {
       </section>}
       <p className="staff-meta">全部人员 · {people.length} 份档案 · {data.shift_date} {data.shift}
         {data.shift === '晚班' && ` · 今晚出勤 ${data.on_duty_count} 位`}</p>
-      {people.length === 0 && <p>频道收到照片或视频后会自动建立人员档案。</p>}
+      {people.length === 0 && <p>暂无人员档案；新出勤素材匹配不到时会列在上方，供建立或关联档案。</p>}
       <div className="staff-grid">
         {people.map(member => {
           const cover = member.media.find(media => media.media_type === 'photo')
