@@ -50,6 +50,9 @@ export default function DeliveryStaffAdmin({ venue, archive = false }) {
   const [preview, setPreview] = useState('')
   const [failedImages, setFailedImages] = useState(new Set())
   const [failedMedia, setFailedMedia] = useState(new Set())
+  const [selectedMedia, setSelectedMedia] = useState([])
+  const [linkTarget, setLinkTarget] = useState('')
+  const [mergeTarget, setMergeTarget] = useState('')
   const writeLock = useRef(false)
   const fileInput = useRef(null)
   const people = data?.people.filter(person => !person.merged_into_id) || []
@@ -68,6 +71,7 @@ export default function DeliveryStaffAdmin({ venue, archive = false }) {
 
   useEffect(() => {
     let active = true
+    setSelectedMedia([])
     setError('')
     requestAdmin('admin_delivery_staff', { venue_id: venue.id }).then(result => {
       if (active) setData(result)
@@ -80,12 +84,12 @@ export default function DeliveryStaffAdmin({ venue, archive = false }) {
 
   useEffect(() => {
     const timer = setInterval(() => {
-      if (document.visibilityState === 'visible' && !selectedId && !busy) {
+      if (document.visibilityState === 'visible' && !selectedId && !busy && !selectedMedia.length) {
         setAttempt(value => value + 1)
       }
     }, 60000)
     return () => clearInterval(timer)
-  }, [selectedId, busy])
+  }, [selectedId, busy, selectedMedia.length])
 
   const open = member => {
     setSelectedId(member.id)
@@ -93,6 +97,7 @@ export default function DeliveryStaffAdmin({ venue, archive = false }) {
     setFailedMedia(new Set())
     setError('')
     setNotice('')
+    setMergeTarget('')
     clearFile()
   }
   const close = () => {
@@ -197,16 +202,86 @@ export default function DeliveryStaffAdmin({ venue, archive = false }) {
     }
   }
 
+  const resolve = async () => {
+    if (writeLock.current || !selectedMedia.length) return
+    if (!window.confirm(`将所选 ${selectedMedia.length} 条素材归入${linkTarget ? `档案 #${linkTarget}` : '同一个新档案'}？请确认这些素材属于同一个人。`)) return
+    writeLock.current = true
+    setBusy('resolve')
+    setError('')
+    try {
+      await requestAdmin('admin_delivery_ingest_resolve', {
+        venue_id: venue.id, media_ids: selectedMedia, target_id: linkTarget ? Number(linkTarget) : null,
+      }, { timeoutMessage: '归档结果未确认，请刷新核对后重试，不要改选其他档案。' })
+      setSelectedMedia([])
+      setNotice('所选素材已归档。')
+      setAttempt(value => value + 1)
+    } catch (failure) {
+      console.error('[Resolve delivery media]', failure)
+      setError(failure.message)
+    } finally {
+      writeLock.current = false
+      setBusy('')
+    }
+  }
+  const merge = async () => {
+    if (writeLock.current || !person || !mergeTarget) return
+    if (dirty) { setError('请先提交或取消未保存的修改。'); return }
+    if (!window.confirm(`确认档案 #${person.id} 与 #${mergeTarget} 是同一个人？\n照片和视频将归入 #${mergeTarget}，原档案停止展示。\n有消费、订阅或后台补充资料的源档案不能合并。`)) return
+    writeLock.current = true
+    setBusy('merge')
+    setError('')
+    try {
+      await requestAdmin('admin_delivery_staff_merge', {
+        source_id: person.id, target_id: Number(mergeTarget),
+      }, { timeoutMessage: '合并结果未确认，请刷新核对；仅可按相同源档案和目标重试。' })
+      setSelectedId(null)
+      setNotice(`素材已合并到档案 #${mergeTarget}。`)
+      setAttempt(value => value + 1)
+    } catch (failure) {
+      console.error('[Merge delivery personnel]', failure)
+      setError(failure.message)
+    } finally {
+      writeLock.current = false
+      setBusy('')
+    }
+  }
+
   return <section className="staff-gallery delivery-staff-admin" aria-label={`${venue.name}外送人员管理`}>
     <div className="staff-heading">
       <h2>{archive ? '人员档案' : '人员概览'}</h2>
       <button type="button" disabled={Boolean(busy)} onClick={() => setAttempt(value => value + 1)}>刷新</button>
     </div>
-    {archive && <p className="staff-meta">频道不同照片自动建档，重复照片不重复建档。手动添加的媒体补充到当前档案，说明和补充媒体仅后台可见。</p>}
+    {archive && <p className="staff-meta">有说明的媒体组归为一人；无说明的照片、视频分别建档。收到最后一条后等待至少30秒归档，相同素材复用档案，近似照片不自动认人。手动补充媒体和说明仅后台可见。</p>}
     {error && !person && <p className="membership-error" role="alert">{error}</p>}
     {notice && !person && <p className="membership-notice" role="status">{notice}</p>}
     {!data && !error && <p role="status">正在读取人员档案…</p>}
     {data && <>
+      {data.pending_media?.length > 0 && <section className="delivery-pending" aria-label="待归档媒体">
+        <h3>待归档素材 · {data.pending_media.length} 条</h3>
+        <p className="staff-meta">正常接收会自动处理；归属冲突不会自动合并。仅勾选确认属于同一个人的未关联素材，每次最多10条。</p>
+        <div className="staff-grid">
+          {data.pending_media.map(media => <div className="staff-card" key={media.id}>
+            <label>
+              <input type="checkbox" disabled={Boolean(busy) || media.ingest_status !== 'conflict' || media.person_id !== null}
+                checked={selectedMedia.includes(media.id)}
+                onChange={event => setSelectedMedia(current => event.target.checked
+                  ? [...current, media.id].slice(0, 10) : current.filter(id => id !== media.id))} />
+              {media.media_type === 'video' ? '视频' : '照片'} #{media.id}
+            </label>
+            <p className="staff-meta">{media.error || '等待媒体组收齐并自动归档…'}</p>
+            <a href={media.link} target="_blank" rel="noreferrer">查看频道原帖</a>
+          </div>)}
+        </div>
+        {selectedMedia.length > 0 && <div className="delivery-pending-actions">
+          <label>归入档案
+            <select value={linkTarget} disabled={Boolean(busy)} onChange={event => setLinkTarget(event.target.value)}>
+              <option value="">建立一个新档案</option>
+              {people.map(item => <option key={item.id} value={item.id}>档案 #{item.id}</option>)}
+            </select>
+          </label>
+          <button type="button" disabled={Boolean(busy)} onClick={resolve}>确认归档 {selectedMedia.length} 条</button>
+        </div>}
+      </section>}
       <p className="staff-meta">全部人员 · {people.length} 份档案 · {data.shift_date} {data.shift}
         {data.shift === '晚班' && ` · 今晚出勤 ${data.on_duty_count} 位`}</p>
       {people.length === 0 && <p>频道收到照片或视频后会自动建立人员档案。</p>}
@@ -273,6 +348,21 @@ export default function DeliveryStaffAdmin({ venue, archive = false }) {
         {error && <p className="membership-error" role="alert">{error}</p>}
         {notice && <p className="membership-notice" role="status">{notice}</p>}
         {archive ? <>
+          <details>
+            <summary>这是已有人员的新素材？合并档案</summary>
+            {person.similar_ids?.length > 0 && <p className="staff-meta">
+              照片相近的档案：{person.similar_ids.map(id => `#${id}`).join('、')}。仅供核对，不代表同一个人。
+            </p>}
+            <label>保留的人员档案
+              <select value={mergeTarget} disabled={Boolean(busy)} onChange={event => setMergeTarget(event.target.value)}>
+                <option value="">选择同一人的已有档案</option>
+                {people.filter(item => item.id !== person.id).map(item =>
+                  <option key={item.id} value={item.id}>档案 #{item.id}</option>)}
+              </select>
+            </label>
+            <p className="staff-meta">仅在确认是同一个人时使用。有消费、订阅或后台补充资料的源档案不能合并；消费关联编号不会自动修改。</p>
+            <button type="button" disabled={Boolean(busy) || !mergeTarget} onClick={merge}>确认是同一人并合并</button>
+          </details>
           <label>档案说明
             <textarea maxLength={2000} rows={4} disabled={Boolean(busy)} value={description}
               onChange={event => setDescription(event.target.value)} placeholder="添加此档案的说明，仅后台可见" />

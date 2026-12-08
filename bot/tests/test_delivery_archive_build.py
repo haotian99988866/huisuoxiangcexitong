@@ -1,6 +1,7 @@
 import ast
 from pathlib import Path
 import time
+from datetime import datetime
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -22,7 +23,7 @@ class DeliveryArchiveBuildTests(unittest.TestCase):
         conn = MagicMock()
         cur = conn.cursor.return_value.__enter__.return_value
         cur.fetchall.side_effect = [
-            [{"id": 12, "merged_into_id": None}], rows, [], [],
+            [{"id": 12, "merged_into_id": None}], rows, [], [], [],
         ]
         with patch.object(delivery_staff, "get_conn", return_value=conn), \
                 patch.object(delivery_staff, "current_shift_window", return_value=(START, END, "晚班")):
@@ -69,8 +70,8 @@ class DeliveryArchiveBuildTests(unittest.TestCase):
                     conn = MagicMock()
                     cur = conn.cursor.return_value.__enter__.return_value
                     message = MagicMock()
-                    message.photo = [MagicMock(file_id="photo")] if kind == "photo" else []
-                    message.video = MagicMock(file_id="video") if kind == "video" else None
+                    message.photo = [MagicMock(file_id="photo", file_unique_id="photo-unique")] if kind == "photo" else []
+                    message.video = MagicMock(file_id="video", file_unique_id="video-unique") if kind == "video" else None
                     message.caption = "age 23"
                     message.date = None
                     context = {
@@ -80,12 +81,15 @@ class DeliveryArchiveBuildTests(unittest.TestCase):
                         "bot": MagicMock(), "compute_hash": MagicMock(return_value="0123456789abcdef"),
                         "ocr_image_text": MagicMock(return_value="age 23"),
                         "time": time, "performance_logger": MagicMock(), "logger": MagicMock(),
+                        "datetime": datetime,
                     }
+                    context["bot"].download_file.return_value = b"image"
                     with patch.object(delivery_staff, "archive_build_mode", return_value=enabled), \
-                            patch.object(delivery_staff, "register_media"):
+                            patch("delivery_ingest.enqueue") as enqueue:
                         exec(compile(ast.Module(body=functions, type_ignores=[]), "<delivery ingestion>", "exec"), context)
                         context["save_delivery_text" if kind == "text" else "save_delivery_media"](message)
-                    query, values = cur.execute.call_args.args
+                    query, values = next(call.args for call in cur.execute.call_args_list
+                                         if "ON DUPLICATE KEY UPDATE" in call.args[0])
                     self.assertIn("archive_only", query.split("ON DUPLICATE KEY UPDATE")[0])
                     self.assertNotIn("archive_only", query.split("ON DUPLICATE KEY UPDATE")[1])
                     self.assertIs(values[-1], enabled)
@@ -93,4 +97,6 @@ class DeliveryArchiveBuildTests(unittest.TestCase):
                         context["compute_hash"].assert_called_once()
                         context["ocr_image_text"].assert_not_called()
                         self.assertIsNone(values[7])
+                    if kind != "text":
+                        enqueue.assert_called_once()
                     conn.commit.assert_called_once()

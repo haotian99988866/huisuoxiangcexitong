@@ -337,6 +337,16 @@ class AdminConsoleTests(unittest.TestCase):
                                        attachment_id=9, confirmed=True).status_code, 200)
             delete.assert_called_once_with(7, 9, True, 123)
 
+    def test_delivery_conflict_resolution_requires_platform_admin(self):
+        with patch("delivery_ingest.resolve_media", return_value={"resolved": True}) as resolve:
+            for identity, expected in [("", 401), (signed(999), 403)]:
+                self.assertEqual(self.post("admin_delivery_ingest_resolve", identity, venue_id=7,
+                                           media_ids=[1], target_id=None).status_code, expected)
+            resolve.assert_not_called()
+            response = self.post("admin_delivery_ingest_resolve", venue_id=7, media_ids=[1], target_id=2)
+            self.assertEqual(response.status_code, 200)
+            resolve.assert_called_once_with(7, [1], 2, 123)
+
     def test_actor_comes_from_signature_and_conflicts_are_explicit(self):
         with patch.object(admin_console, "save_from_request") as save:
             response = self.post("admin_tenant_save", actor_id=999)

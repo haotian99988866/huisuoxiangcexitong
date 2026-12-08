@@ -56,7 +56,7 @@ class AdultFilterTest(unittest.TestCase):
         self.assertEqual(filter_delivery_posts(build_delivery_posts(rows)), [])
 
     def test_photo_and_video_group_takes_photo_age(self):
-        rows = [row(2, None, "g1", "video"), row(1, 22, "g1")]
+        rows = [row(2, None, "g1", "video"), row(1, 22, "g1", caption="介绍")]
         posts = filter_delivery_posts(build_delivery_posts(rows))
         self.assertEqual(len(posts), 1)
         self.assertEqual(len(posts[0]["media"]), 2)
@@ -64,6 +64,8 @@ class AdultFilterTest(unittest.TestCase):
     def test_duplicate_underage_flag_cannot_be_hidden_by_unknown_or_adult(self):
         for age in (None, 23):
             rows = [row(2, age, caption="同一内容"), row(1, 17, caption="同一内容")]
+            for item in rows:
+                item["file_unique_id"] = "same-file"
             self.assertEqual(filter_delivery_posts(build_delivery_posts(rows)), [])
 
 

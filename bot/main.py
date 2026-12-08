@@ -1370,11 +1370,14 @@ def save_delivery_media(message):
     post_age_ms = round((time.time() - message.date) * 1000) if getattr(message, "date", None) else None
     if message.photo:
         media_type, file_id = "photo", message.photo[-1].file_id
+        file_unique_id = message.photo[-1].file_unique_id
     elif message.video:
         media_type, file_id = "video", message.video.file_id
+        file_unique_id = message.video.file_unique_id
     else:
         return
     ocr_text, age, image_hash = None, extract_age(message.caption), None
+    content_sha256 = None
     download_ms, ocr_ms = None, None
     if media_type == "photo":
         try:
@@ -1382,6 +1385,8 @@ def save_delivery_media(message):
             image_bytes = bot.download_file(bot.get_file(file_id).file_path)
             download_ms = round((time.monotonic() - download_started) * 1000)
             image_hash = compute_hash(image_bytes)
+            import hashlib
+            content_sha256 = hashlib.sha256(image_bytes).hexdigest()
         except Exception as exc:
             logger.exception(
                 "外送照片指纹处理失败 venue=%s msg=%s err=%s",
@@ -1393,26 +1398,39 @@ def save_delivery_media(message):
     conn = get_conn()
     try:
         with conn.cursor() as cur:
+            from delivery_ingest import enqueue
             from delivery_staff import archive_build_mode
+            cur.execute("SELECT id FROM venues WHERE id=%s FOR UPDATE", (venue_config["venue_id"],))
             archive_only = archive_build_mode(cur)
             cur.execute(
                 """
                 INSERT INTO delivery_media
                     (venue_id, channel_id, message_id, media_group_id,
-                     media_type, file_id, caption, ocr_text, age, image_hash, archive_only)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                     media_type, file_id, caption, ocr_text, age, image_hash,
+                     file_unique_id, content_sha256, created_at, archive_only, ingest_status)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'pending')
                 ON DUPLICATE KEY UPDATE
-                    ocr_text = IF(file_id = VALUES(file_id), ocr_text, VALUES(ocr_text)),
+                    ocr_text = IF(
+                        file_id = VALUES(file_id) OR file_unique_id = VALUES(file_unique_id)
+                        OR content_sha256 = VALUES(content_sha256), ocr_text, VALUES(ocr_text)),
                     age = CASE
-                        WHEN file_id <> VALUES(file_id) THEN VALUES(age)
+                        WHEN NOT (file_id = VALUES(file_id)
+                            OR COALESCE(file_unique_id = VALUES(file_unique_id),FALSE)
+                            OR COALESCE(content_sha256 = VALUES(content_sha256),FALSE)) THEN VALUES(age)
                         WHEN age IS NULL THEN VALUES(age)
                         WHEN VALUES(age) IS NULL THEN age
                         ELSE LEAST(age, VALUES(age))
                     END,
+                    person_id = IF(
+                        file_id = VALUES(file_id) OR file_unique_id = VALUES(file_unique_id)
+                        OR content_sha256 = VALUES(content_sha256), person_id, NULL),
                     file_id = VALUES(file_id),
                     media_group_id = VALUES(media_group_id),
                     caption = VALUES(caption),
-                    image_hash = VALUES(image_hash)
+                    image_hash = VALUES(image_hash),
+                    file_unique_id = VALUES(file_unique_id),
+                    content_sha256 = VALUES(content_sha256),
+                    ingest_status = 'pending'
                 """,
                 (
                     venue_config["venue_id"],
@@ -1425,24 +1443,17 @@ def save_delivery_media(message):
                     ocr_text,
                     age,
                     image_hash,
+                    file_unique_id,
+                    content_sha256,
+                    datetime.fromtimestamp(message.date) if message.date else datetime.now(),
                     archive_only,
                 ),
             )
+            enqueue(cur, venue_config["venue_id"], message.chat.id, message.message_id,
+                    getattr(message, "media_group_id", None))
         conn.commit()
     finally:
         conn.close()
-    try:
-        from delivery_staff import register_media
-        register_media(
-            venue_config["venue_id"],
-            str(message.chat.id),
-            message.message_id,
-        )
-    except (pymysql.MySQLError, ValueError):
-        logger.exception(
-            "Failed to attach delivery media to a personnel profile message_id=%s",
-            message.message_id,
-        )
     performance_logger.info(
         "delivery_ingest venue=%s message=%s post_age_ms=%s download_ms=%s ocr_ms=%s total_ms=%d",
         venue_config["venue_id"], message.message_id, post_age_ms, download_ms, ocr_ms,
@@ -1583,6 +1594,8 @@ if __name__ == "__main__":
     ensure_price_catalog()
     from delivery_staff import ensure_tables as ensure_delivery_staff_tables
     ensure_delivery_staff_tables()
+    from delivery_ingest import start_worker as start_delivery_ingest_worker
+    start_delivery_ingest_worker()
     from staff_archive import ensure_tables as ensure_staff_tables, start_worker as start_staff_worker
     ensure_staff_tables()
     ensure_massage_channel_tables()

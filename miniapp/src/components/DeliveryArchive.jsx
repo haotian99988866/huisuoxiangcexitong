@@ -22,6 +22,7 @@ export default function DeliveryArchive({ venue, photoFirst = false, attendanceO
   const touchStart = useRef(null)
   const subscription = useCustomerSubscriptions(venue.id, null, { delivery: true })
   const dutyLabel = person => {
+    if (person.provisional) return '待关联档案'
     const state = subscription.states?.[person.id]
     return state ? state.published_at ? '今晚出勤' : state.shift === '晚班' ? '本班未见照片' : '外送仅晚班'
       : person.attendance_overlay || (person.on_duty ? '今晚出勤' : '出勤记录待确认')
@@ -35,7 +36,7 @@ export default function DeliveryArchive({ venue, photoFirst = false, attendanceO
   }
   const contact = selected ? bookingUrl({
     title: `你好，我想预约${venue.categoryLabel || venue.name}`,
-    details: [`档案 #${selected.id}`],
+    details: [selected.provisional ? '新发布照片（待关联档案）' : `档案 #${selected.id}`],
     links: selected.media.map(item =>
       new URL(mediaUrl(`${API_BASE_URL}/delivery-media/${item.id}`), window.location.origin).href),
   }) : ''
@@ -72,7 +73,10 @@ export default function DeliveryArchive({ venue, photoFirst = false, attendanceO
     }, 60000)
     return () => clearInterval(timer)
   }, [selected])
-  const people = (data?.people || []).filter(person => !attendanceOnly || person.on_duty)
+  const people = [
+    ...(data?.people || []),
+    ...(attendanceOnly ? data?.provisional || [] : []),
+  ].filter(person => !attendanceOnly || person.on_duty)
   const pageMedia = selected ? photoFirst ? selected.media.slice(mediaIndex, mediaIndex + 1) : selected.media : []
   const move = direction => setMediaIndex(index => (index + direction + selected.media.length) % selected.media.length)
   const emptyMessage = attendanceOnly
@@ -86,7 +90,7 @@ export default function DeliveryArchive({ venue, photoFirst = false, attendanceO
   return <section className={`staff-gallery${photoFirst ? ' mingxi-photo-gallery delivery-photo-gallery' : ''}`} aria-label={photoFirst ? attendanceOnly ? '外送出勤照片' : '外送人员相册' : '外送人员档案'}>
     <div className="staff-heading">
       <h2>{photoFirst ? <>{attendanceOnly ? data?.shift || venue.current_shift || '晚班' : '相册'}
-        {data && <span className="mingxi-personnel-count"> · {people.length}位</span>}</> : '人员档案'}</h2>
+        {data && <span className="mingxi-personnel-count"> · {people.length}张卡片</span>}</> : '人员档案'}</h2>
       {photoFirst && <span className="staff-heading-note">{attendanceOnly ? '仅晚班 · 发布非实时在岗' : '点击照片查看相册'}</span>}
       <button type="button" onClick={() => setAttempt(value => value + 1)}>刷新</button>
     </div>
@@ -130,20 +134,21 @@ export default function DeliveryArchive({ venue, photoFirst = false, attendanceO
                 </span>
               </div>
               <div className="staff-card-info">
-                <strong>档案 #{person.id}</strong>
+                <strong>{person.provisional ? '新发布 · 待归档' : `档案 #${person.id}`}</strong>
                 {photoFirst && <span className="mingxi-staff-price">价格请咨询</span>}
                 {!photoFirst && <small>{person.media.length} 条照片/视频</small>}
               </div>
             </button>
-            {!photoFirst && <SubscriptionControl id={person.id} onDuty={person.on_duty} subscription={subscription} />}
+            {!photoFirst && !person.provisional && <SubscriptionControl id={person.id} onDuty={person.on_duty} subscription={subscription} />}
           </article>
         })}
       </div>
-      {selected && <MusicDialog title={`${venue.categoryLabel || venue.name} · 档案 #${selected.id}`} className={`account-sheet staff-sheet${photoFirst ? ' mingxi-photo-sheet' : ''}`}
+      {selected && <MusicDialog title={`${venue.categoryLabel || venue.name} · ${selected.provisional ? '待关联档案' : `档案 #${selected.id}`}`} className={`account-sheet staff-sheet${photoFirst ? ' mingxi-photo-sheet' : ''}`}
         scrollBody onClose={() => setSelected(null)}
         footer={<><div className="staff-customer-actions">
           <SubscriptionFeedback subscription={subscription} />
         </div><CopyBooking key={selected.id} url={contact} /></>}>
+        {selected.description && <p className="staff-meta" style={{ whiteSpace: 'pre-wrap' }}>{selected.description}</p>}
         <div className="staff-detail-media">
         {pageMedia.map(item => <div key={item.id} className={photoFirst ? 'mingxi-detail-hero' : undefined}
           onTouchStart={event => { touchStart.current = item.type === 'video' ? null : event.touches[0]?.clientX ?? null }}

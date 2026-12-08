@@ -284,7 +284,7 @@ def _consumption_source(cur, data, before=None):
             _positive_id(delivery_person_id, "外送人员档案")
             cur.execute(
                 "SELECT id FROM delivery_people WHERE id=%s AND venue_id=%s "
-                "AND deleted_at IS NULL AND merged_into_id IS NULL",
+                "AND deleted_at IS NULL AND merged_into_id IS NULL FOR UPDATE",
                 (delivery_person_id, venue_id),
             )
             if cur.fetchone() is None:

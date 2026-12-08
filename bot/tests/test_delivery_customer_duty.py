@@ -20,7 +20,7 @@ def media(ident=1, age=23, kind="photo", created_at=None, **changes):
     return {
         "id": ident, "person_id": 12, "venue_id": 7, "message_id": ident,
         "channel_id": "-100123", "media_type": kind, "age": age, "media_group_id": None,
-        "caption": "", "ocr_text": "", "image_hash": None,
+        "caption": "", "ocr_text": "", "image_hash": None, "file_unique_id": f"unique-{ident}",
         "created_at": created_at or START + timedelta(hours=2), **changes,
     }
 
@@ -56,19 +56,19 @@ class DeliveryCustomerDutyTests(unittest.TestCase):
         self.assertIsNone(delivery.published_at(member([media(created_at=day + timedelta(hours=1))]), day, START))
 
     def test_repeated_photos_use_latest_public_photo_for_attendance(self):
-        rows = [media(2, image_hash="1234567890abcdef"),
-                media(1, image_hash="1234567890abcdef", created_at=START - timedelta(days=1))]
+        rows = [media(2, file_unique_id="same", image_hash="1234567890abcdef"),
+                media(1, file_unique_id="same", image_hash="1234567890abcdef", created_at=START - timedelta(days=1))]
         self.assertEqual(member(rows)["public_media"], [{"id": 2, "type": "photo"}])
         self.assertEqual(delivery.published_at(member(rows), START, END), START + timedelta(hours=2))
 
     def test_republished_photo_preserves_adult_archive_album_videos(self):
-        rows = [media(4, image_hash="1234567890abcdef"),
+        rows = [media(4, file_unique_id="same", image_hash="1234567890abcdef"),
                 media(3, kind="video", media_group_id="archive", archive_only=True),
                 media(2, kind="video", media_group_id="archive", archive_only=True),
-                media(1, image_hash="1234567890abcdef", media_group_id="archive", archive_only=True)]
+                media(1, file_unique_id="same", image_hash="1234567890abcdef", media_group_id="archive", archive_only=True)]
         profile = member(rows)
         self.assertEqual(profile["public_media"], [
-            {"id": 4, "type": "photo"}, {"id": 2, "type": "video"}, {"id": 3, "type": "video"},
+            {"id": 4, "type": "photo"}, {"id": 3, "type": "video"}, {"id": 2, "type": "video"},
         ])
         self.assertEqual(delivery.published_at(profile, START, END), START + timedelta(hours=2))
 
@@ -77,7 +77,7 @@ class DeliveryCustomerDutyTests(unittest.TestCase):
                 media(2, kind="video", age=17, media_group_id="archive"),
                 media(1, age=17, image_hash="1234567890abcdef", media_group_id="archive")]
         self.assertEqual(public_person_media(rows), [])
-        rows = [media(3, kind="video", age=None, media_group_id="new"),
+        rows = [media(3, kind="video", age=None, media_group_id="new", caption="介绍"),
                 media(2, age=None, image_hash="1234567890abcdef", media_group_id="new"),
                 media(1, age=17, image_hash="1234567890abcdef")]
         self.assertEqual(public_person_media(rows), [])
@@ -91,6 +91,14 @@ class DeliveryCustomerDutyTests(unittest.TestCase):
         rows = [media(2, age=23, media_group_id="g", caption="album"),
                 media(1, age=17, media_group_id="g")]
         self.assertFalse(delivery.eligible(member(rows)))
+
+    def test_pending_exact_republication_does_not_cancel_eligibility_or_notify_early(self):
+        rows = [media(2, ingest_status="pending", file_unique_id="same"),
+                media(1, file_unique_id="same", created_at=START - timedelta(days=1))]
+        self.assertTrue(delivery.eligible(member(rows)))
+        self.assertIsNone(delivery.published_at(member(rows), START, END))
+        rows[0]["ingest_status"] = "ready"
+        self.assertEqual(delivery.published_at(member(rows), START, END), START + timedelta(hours=2))
 
     @patch.object(delivery, "get_conn")
     @patch.object(delivery, "current_shift_window", return_value=WINDOW)

@@ -378,20 +378,14 @@ def ensure_tables():
                 "WHERE id=1 FOR UPDATE"
             )
             profile_state = cur.fetchone()
-            cur.execute(
-                "SELECT 1 FROM delivery_media "
-                "WHERE media_type IN ('photo', 'video') AND person_id IS NULL LIMIT 1"
-            )
-            has_unassigned_media = cur.fetchone() is not None
-            if (
-                profile_state["photo_profile_version"] < PHOTO_PROFILE_VERSION
-                or has_unassigned_media
-            ):
+            if profile_state["photo_profile_version"] < PHOTO_PROFILE_VERSION:
                 _rebuild_photo_profiles(cur)
                 cur.execute(
                     "UPDATE delivery_people_state SET photo_profile_version=%s WHERE id=1",
                     (PHOTO_PROFILE_VERSION,),
                 )
+            from delivery_ingest import ensure_tables as ensure_ingest_tables
+            ensure_ingest_tables(cur)
         conn.commit()
     except Exception:
         conn.rollback()
@@ -510,17 +504,14 @@ def _ensure_person(cur, row):
 
 
 def _unique_profile_media(media_rows):
-    seen_images = ImageDeduper(SAME_IMAGE_DISTANCE)
+    from delivery_ingest import exact_media_keys
+    seen = set()
     kept = []
     for media in media_rows:
-        image_hash = media.get("image_hash")
-        if (
-            media["media_type"] == "photo"
-            and image_hash
-            and seen_images.key_for(image_hash, media["id"]) != media["id"]
-        ):
-            continue
-        kept.append(media)
+        keys = set(exact_media_keys(media))
+        if not keys.intersection(seen):
+            kept.append(media)
+        seen.update(keys)
     return kept
 
 
@@ -569,78 +560,15 @@ def register_media(venue_id, channel_id, message_id):
             row = cur.fetchone()
             if row is None:
                 raise ValueError("Delivery media was not saved before profile registration")
-            person_id = None
-            if row["media_type"] == "photo":
-                person_id = _matching_photo_person(cur, row)
-            elif row["media_type"] == "video" and row["media_group_id"]:
-                cur.execute(
-                    """
-                    SELECT DISTINCT person_id
-                    FROM delivery_media
-                    WHERE channel_id=%s AND media_group_id=%s
-                          AND media_type='photo' AND person_id IS NOT NULL
-                    """,
-                    (str(channel_id), row["media_group_id"]),
-                )
-                photo_people = [item["person_id"] for item in cur.fetchall()]
-                if len(photo_people) == 1:
-                    person_id = photo_people[0]
-            if person_id is None:
-                person_id = row["person_id"] or _ensure_person(cur, row)
-            cur.execute(
-                "UPDATE delivery_media SET person_id=%s WHERE id=%s",
-                (person_id, row["id"]),
-            )
-            if row["media_type"] == "photo" and row["media_group_id"]:
-                cur.execute(
-                    """
-                    SELECT DISTINCT person_id
-                    FROM delivery_media
-                    WHERE channel_id=%s AND media_group_id=%s
-                          AND media_type='photo' AND person_id IS NOT NULL
-                    """,
-                    (str(channel_id), row["media_group_id"]),
-                )
-                photo_people = [item["person_id"] for item in cur.fetchall()]
-                if len(photo_people) == 1:
-                    cur.execute(
-                        """
-                        UPDATE delivery_media SET person_id=%s
-                        WHERE channel_id=%s AND media_group_id=%s AND media_type='video'
-                        """,
-                        (photo_people[0], str(channel_id), row["media_group_id"]),
-                    )
+            from delivery_ingest import enqueue
+            enqueue(cur, venue_id, channel_id, message_id, row["media_group_id"])
         conn.commit()
-        return person_id
+        return row["person_id"]
     except Exception:
         conn.rollback()
         raise
     finally:
         conn.close()
-
-
-def _matching_photo_person(cur, row):
-    if row["image_hash"]:
-        cur.execute(
-            """
-            SELECT id, image_hash, person_id
-            FROM delivery_media
-            WHERE venue_id=%s AND media_type='photo' AND image_hash IS NOT NULL
-                  AND id < %s AND person_id IS NOT NULL
-            ORDER BY id
-            """,
-            (row["venue_id"], row["id"]),
-        )
-        deduper = ImageDeduper(SAME_IMAGE_DISTANCE)
-        first_person_by_media = {}
-        for earlier in cur.fetchall():
-            key = deduper.key_for(earlier["image_hash"], earlier["id"])
-            if key == earlier["id"]:
-                first_person_by_media[key] = earlier["person_id"]
-        key = deduper.key_for(row["image_hash"], row["id"])
-        if key != row["id"]:
-            return first_person_by_media[key]
-    return row["person_id"] or _ensure_person(cur, row)
 
 
 def admin_listing(venue_id):
@@ -671,7 +599,8 @@ def admin_listing(venue_id):
                 placeholders = ",".join(["%s"] * len(active))
                 cur.execute(
                     f"""
-                    SELECT id, person_id, media_type, caption, created_at, image_hash, archive_only
+                    SELECT id, person_id, media_type, caption, created_at, image_hash, archive_only,
+                           file_id,file_unique_id,content_sha256
                     FROM delivery_media
                     WHERE person_id IN ({placeholders})
                     ORDER BY created_at DESC, id DESC
@@ -698,6 +627,17 @@ def admin_listing(venue_id):
                 person["media_count"] = len(person["media"])
                 person["attachments"] = []
                 person["description"] = ""
+                person["similar_ids"] = []
+            from image_hash import distance
+            covers = [(person["id"], next((item["image_hash"] for item in person["media"]
+                       if item["media_type"] == "photo" and item.get("image_hash")), None))
+                      for person in people if person["merged_into_id"] is None]
+            for person in people:
+                cover = next((value for ident, value in covers if ident == person["id"]), None)
+                if cover:
+                    person["similar_ids"] = [ident for ident, value in covers
+                                             if ident != person["id"] and value
+                                             and distance(cover, value) <= SAME_IMAGE_DISTANCE][:3]
             if active:
                 cur.execute(
                     f"SELECT person_id, description FROM delivery_person_notes "
@@ -714,6 +654,18 @@ def admin_listing(venue_id):
                 for person in people:
                     person["description"] = descriptions.get(person["id"], "")
                     person["attachments"] = attachments.get(person["id"], [])
+            cur.execute("""
+                SELECT m.id,m.person_id,m.media_type,m.message_id,m.channel_id,m.caption,m.ingest_status,j.error
+                FROM delivery_media m LEFT JOIN delivery_ingest_jobs j
+                    ON j.venue_id=m.venue_id AND j.channel_id=m.channel_id
+                    AND j.job_key=IF(m.media_group_id IS NULL,
+                        CONCAT('m:',m.message_id),CONCAT('g:',m.media_group_id))
+                WHERE m.venue_id=%s AND m.ingest_status<>'ready'
+                ORDER BY m.message_id DESC,m.id DESC
+            """, (venue_id,))
+            pending = cur.fetchall()
+            for item in pending:
+                item["link"] = f"https://t.me/c/{str(item['channel_id']).removeprefix('-100')}/{item['message_id']}"
             return {
                 "venue_id": venue_id,
                 "shift": shift,
@@ -725,7 +677,8 @@ def admin_listing(venue_id):
                         **person,
                     }
                     for person in people
-                ]
+                ],
+                "pending_media": pending,
             }
     finally:
         conn.close()
@@ -752,7 +705,7 @@ def public_people(cur, venue_id, shift_start, shift_end):
     placeholders = ",".join(["%s"] * len(person_ids))
     cur.execute(
         f"""
-        SELECT id, person_id, media_type, created_at, image_hash
+        SELECT id, person_id, media_type, created_at, image_hash,file_id,file_unique_id,content_sha256
         FROM delivery_media
         WHERE person_id IN ({placeholders})
         ORDER BY created_at DESC, id DESC
@@ -766,6 +719,9 @@ def public_people(cur, venue_id, shift_start, shift_end):
                 "id": media["id"],
                 "media_type": media["media_type"],
                 "image_hash": media["image_hash"],
+                "file_id": media.get("file_id"),
+                "file_unique_id": media.get("file_unique_id"),
+                "content_sha256": media.get("content_sha256"),
             }
         )
     media_by_person = {
@@ -1061,6 +1017,11 @@ def merge_people(source_id, target_id, actor_id):
     conn = get_conn()
     try:
         with conn.cursor() as cur:
+            cur.execute("SELECT venue_id FROM delivery_people WHERE id=%s", (source_id,))
+            source_venue = cur.fetchone()
+            if source_venue is None:
+                raise ValueError("人员档案不存在")
+            cur.execute("SELECT id FROM venues WHERE id=%s FOR UPDATE", (source_venue["venue_id"],))
             cur.execute(
                 """
                 SELECT id, venue_id, consent_status, merged_into_id
@@ -1076,10 +1037,24 @@ def merge_people(source_id, target_id, actor_id):
             source, target = people[source_id], people[target_id]
             if source["venue_id"] != target["venue_id"]:
                 raise ValueError("只能合并同一外送会所的档案")
+            if source["merged_into_id"] == target_id and target["merged_into_id"] is None:
+                return {"source_id": source_id, "target_id": target_id}
             if source["merged_into_id"] is not None or target["merged_into_id"] is not None:
                 raise ValueError("已合并档案不能再次参与合并")
             if source["consent_status"] != "granted" or target["consent_status"] != "granted":
                 raise ValueError("请先确认两个档案均已获得人脸比对授权")
+            cur.execute("SELECT id FROM crm_consumptions WHERE delivery_person_id=%s LIMIT 1 FOR UPDATE",
+                        (source_id,))
+            if cur.fetchone():
+                raise ValueError("源档案已关联消费记录，请保留该编号，改为将其他档案合并到它")
+            cur.execute("SELECT person_id FROM delivery_customer_subscriptions WHERE person_id=%s LIMIT 1 FOR UPDATE",
+                        (source_id,))
+            if cur.fetchone():
+                raise ValueError("源档案存在订阅记录，不能合并或转移订阅")
+            for table in ("delivery_person_notes", "delivery_person_attachments"):
+                cur.execute(f"SELECT person_id FROM {table} WHERE person_id=%s LIMIT 1 FOR UPDATE", (source_id,))
+                if cur.fetchone():
+                    raise ValueError("源档案有后台说明或附件，请先处理，避免合并后遗漏资料")
             cur.execute(
                 "UPDATE delivery_media SET person_id=%s WHERE person_id=%s",
                 (target_id, source_id),
@@ -1088,6 +1063,8 @@ def merge_people(source_id, target_id, actor_id):
                 "UPDATE delivery_people SET merged_into_id=%s WHERE id=%s",
                 (target_id, source_id),
             )
+            cur.execute("""UPDATE delivery_ingest_jobs SET status='pending',received_at=NOW(6),
+                retry_at=NULL,error=NULL WHERE venue_id=%s AND status='conflict'""", (source["venue_id"],))
             cur.execute(
                 """
                 INSERT INTO delivery_person_audit

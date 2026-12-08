@@ -1,4 +1,5 @@
-"""Shared public delivery media grouping and deduplication."""
+"""Shared delivery publication grouping, exact deduplication and visibility."""
+from delivery_ingest import exact_media_keys
 from image_hash import ImageDeduper
 
 MIN_AGE = 18
@@ -12,89 +13,8 @@ def _message_link(row):
     return f"https://t.me/c/{numeric}/{row['message_id']}"
 
 
-def build_delivery_posts(rows, categories=None, *, deduplicate=True):
-    """Captioned albums and mixed photo/video albums form one post."""
-    categories = categories or {}
-    rows = [row for row in rows if row["media_type"] != "text"]
-    group_captions = {}
-    group_types = {}
-    for row in rows:
-        group_id = row["media_group_id"]
-        if not group_id:
-            continue
-        group_types.setdefault(group_id, set()).add(row["media_type"])
-        caption = (row["caption"] or "").strip()
-        if caption and not group_captions.get(group_id):
-            group_captions[group_id] = caption
-    for group_id, types in group_types.items():
-        if "video" in types and "photo" in types:
-            group_captions.setdefault(group_id, "")
-
-    posts = []
-    grouped = {}
-    for row in rows:
-        media = {"id": row["id"], "type": row["media_type"]}
-        group_id = row["media_group_id"]
-        if group_id in group_captions:
-            post = grouped.get(group_id)
-            if post is None:
-                post = {
-                    "id": f"g{row['id']}", "description": group_captions[group_id],
-                    "category": categories.get(row["id"]), "age": None,
-                    "media": [], "_hashes": [],
-                }
-                grouped[group_id] = post
-                posts.append(post)
-            post["media"].insert(0, media)
-            post["link"] = _message_link(row) or post.get("link")
-            if row.get("image_hash"):
-                post["_hashes"].append(row["image_hash"])
-            post["age"] = _min_age(post["age"], row.get("age"))
-            continue
-        posts.append({
-            "id": f"m{row['id']}", "description": (row["caption"] or "").strip(),
-            "category": categories.get(row["id"]), "age": row.get("age"),
-            "media": [media], "link": _message_link(row), "_ocr": row.get("ocr_text"),
-            "_hashes": [row["image_hash"]] if row.get("image_hash") else [],
-        })
-    return dedupe_posts(posts) if deduplicate else posts
-
-
-def _post_key(post):
-    text = "".join((post.get("description") or "").split())
-    if text:
-        return ("d", text, len(post["media"]))
-    ocr = "".join((post.get("_ocr") or "").split())
-    return ("o", ocr, len(post["media"])) if len(ocr) >= 12 else None
-
-
-def dedupe_posts(posts, *, representatives=None):
-    seen = {}
-    images = ImageDeduper()
-    kept_by_id = {}
-    unique = []
-    for post in posts:
-        own = id(post)
-        original = None
-        for image_hash in post.get("_hashes", []):
-            key = images.key_for(image_hash, own)
-            if key != own:
-                original = kept_by_id.get(key)
-        key = _post_key(post)
-        if original is None and key is not None:
-            original = seen.get(key)
-            if original is None:
-                seen[key] = post
-        post.pop("_ocr", None)
-        post.pop("_hashes", None)
-        if representatives is not None:
-            representatives[id(post)] = original if original is not None else post
-        if original is not None:
-            original["age"] = _min_age(original.get("age"), post.get("age"))
-            continue
-        kept_by_id[own] = post
-        unique.append(post)
-    return unique
+def _group_key(row):
+    return (row.get("channel_id"), row["media_group_id"]) if row.get("media_group_id") else None
 
 
 def _min_age(current, new):
@@ -105,39 +25,126 @@ def _min_age(current, new):
     return min(current, new)
 
 
+def permitted_rows(rows):
+    """Keep historical age flags, including captioned albums and similar flagged photos."""
+    rows = [row for row in rows if row["media_type"] in {"photo", "video"}]
+    parent = list(range(len(rows)))
+
+    def root(index):
+        while parent[index] != index:
+            parent[index] = parent[parent[index]]
+            index = parent[index]
+        return index
+
+    seen = {}
+    protected_albums = {_group_key(row) for row in rows if (row.get("caption") or "").strip()}
+    group_types = {}
+    for row in rows:
+        group_types.setdefault(_group_key(row), set()).add(row["media_type"])
+    protected_albums.update(group for group, kinds in group_types.items()
+                            if {"photo", "video"} <= kinds)
+    images = ImageDeduper()
+    for index, row in enumerate(rows):
+        keys = exact_media_keys(row)
+        group = _group_key(row)
+        if group is not None and group in protected_albums:
+            keys.append(("album", group))
+        # Near-image matches only propagate existing safety flags; they never merge identities.
+        if row.get("image_hash"):
+            keys.append(("safety_hash", images.key_for(row["image_hash"], index)))
+        for key in keys:
+            if key in seen:
+                parent[root(index)] = root(seen[key])
+            else:
+                seen[key] = index
+    ages = {}
+    for index, row in enumerate(rows):
+        key = root(index)
+        ages[key] = _min_age(ages.get(key), row.get("age"))
+    return [row for index, row in enumerate(rows)
+            if ages[root(index)] is None or ages[root(index)] >= MIN_AGE]
+
+
+def build_delivery_posts(rows, categories=None, *, deduplicate=True):
+    """Captioned albums are one person; uncaptioned photos/videos are independent."""
+    categories = categories or {}
+    rows = list(rows)
+    permitted = {row["id"] for row in permitted_rows(rows)}
+    captions = {}
+    conflicts = set()
+    for row in rows:
+        group = _group_key(row)
+        if group is not None and (row.get("caption") or "").strip():
+            captions.setdefault(group, row["caption"].strip())
+        if row.get("ingest_status") == "conflict":
+            conflicts.add(group)
+    posts = []
+    grouped = {}
+    for row in rows:
+        if row["media_type"] not in {"photo", "video"}:
+            continue
+        group = _group_key(row)
+        person_id = row.get("person_id")
+        if person_id is not None:
+            key = ("person", person_id, categories.get(row["id"]))
+        elif group is not None and group in captions and group not in conflicts:
+            key = ("album", group)
+        else:
+            key = ("media", row["id"])
+        if not deduplicate:
+            key = ("album", group) if group in captions and group not in conflicts else ("media", row["id"])
+        post = grouped.get(key)
+        if post is None:
+            post = {
+                "id": f"p{person_id}" if key[0] == "person" else f"g{row['id']}" if key[0] == "album" else f"m{row['id']}",
+                "description": captions.get(group, (row.get("caption") or "").strip()),
+                "category": categories.get(row["id"]), "age": None,
+                "media": [], "link": _message_link(row), "_keys": set(),
+            }
+            grouped[key] = post
+            posts.append(post)
+        keys = set(exact_media_keys(row))
+        # A blocked publication must not hide another, unrelated album of the same person.
+        if row["id"] not in permitted:
+            continue
+        post["age"] = _min_age(post["age"], row.get("age"))
+        if not keys or not post["_keys"].intersection(keys):
+            post["media"].append({"id": row["id"], "type": row["media_type"]})
+        post["_keys"].update(keys)
+    result = []
+    seen = set()
+    for post in posts:
+        keys = post.pop("_keys")
+        if not post["media"]:
+            continue
+        # Only unassigned standalone duplicates need collapsing here; personnel already group by id.
+        duplicate = deduplicate and post["id"].startswith("m") and bool(seen.intersection(keys))
+        seen.update(keys)
+        if not duplicate:
+            result.append(post)
+    return result
+
+
 def filter_delivery_posts(posts):
     return [post for post in posts if post.get("age") is None or post["age"] >= MIN_AGE]
 
 
 def public_person_media(rows, categories=None, category=None):
-    albums = build_delivery_posts(rows, categories, deduplicate=False)
-    copies = [dict(post) for post in albums]
-    representatives = {}
-    posts = filter_delivery_posts(dedupe_posts(copies, representatives=representatives))
+    posts = build_delivery_posts(rows, categories)
     if category:
         posts = [post for post in posts if post.get("category") in (None, category)]
-    media = [item for post in posts for item in post["media"]]
-    seen = {item["id"] for item in media}
-    # A duplicate cover must not hide the original permitted album's videos.
-    for album, copy in zip(albums, copies):
-        if not filter_delivery_posts([representatives[id(copy)]]):
-            continue
-        if category and album.get("category") not in (None, category):
-            continue
-        for item in album["media"]:
-            if item["type"] == "video" and item["id"] not in seen:
-                media.append(item)
-                seen.add(item["id"])
-    return media
+    return [item for post in posts for item in post["media"]]
 
 
 def attendance_publication(rows, media, start, end, shift):
     if shift != "晚班":
         return None
+    rows = permitted_rows(rows)
     visible_ids = {item["id"] for item in media}
+    visible_keys = {key for row in rows if row["id"] in visible_ids for key in exact_media_keys(row)}
     return max((
         row["created_at"] for row in rows
-        if row["id"] in visible_ids and row["media_type"] == "photo"
-        and not row.get("archive_only", False)
+        if (row["id"] in visible_ids or visible_keys.intersection(exact_media_keys(row)))
+        and row["media_type"] == "photo" and not row.get("archive_only", False)
         and start <= row["created_at"] < end
     ), default=None)

@@ -48,6 +48,45 @@ class DeliveryArchiveTests(unittest.TestCase):
         self.assertEqual(len(result["people"]), 1)
         self.assertFalse(result["people"][0]["on_duty"])
 
+    def test_captioned_pending_album_is_one_temporary_card_without_internal_fields(self):
+        photo = self.row(3, None, caption="公开介绍")
+        video = self.row(2, None, kind="video")
+        for row in (photo, video):
+            row.update(media_group_id="pending", ingest_status="pending",
+                       file_id="private-file", file_unique_id=f"unique-{row['id']}",
+                       content_sha256=None)
+        result = self.catalog([photo, video, self.row(1, 10)])
+        self.assertEqual([person["id"] for person in result["people"]], [10])
+        self.assertEqual(result["provisional"], [{
+            "id": "g3", "media": [{"id": 3, "type": "photo"}, {"id": 2, "type": "video"}],
+            "on_duty": True, "attendance_overlay": "待关联档案",
+            "provisional": True, "description": "公开介绍",
+        }])
+
+    def test_pending_videos_and_historical_photos_do_not_create_duty_cards(self):
+        old_photo = self.row(1, None)
+        old_photo["created_at"] = datetime(2026, 11, 3, 20)
+        result = self.catalog([self.row(2, None, kind="video"), old_photo])
+        self.assertEqual(result["provisional"], [])
+
+    def test_split_profiles_do_not_expose_video_from_historically_flagged_album(self):
+        photo = self.row(1, 10, age=17)
+        video = self.row(2, 11, kind="video", age=None)
+        photo["media_group_id"] = video["media_group_id"] = "historical-mixed"
+        result = self.catalog([video, photo])
+        self.assertEqual(result["people"], [])
+        self.assertEqual(result["provisional"], [])
+
+    def test_public_description_comes_from_channel_caption_not_internal_fields(self):
+        row = self.row(1, 10, caption="  公开频道介绍  ")
+        row.update(file_id="private-file", file_unique_id="private-unique",
+                   content_sha256="a" * 64, ingest_status="ready")
+        person = self.catalog([row])["people"][0]
+        self.assertEqual(person["description"], "公开频道介绍")
+        self.assertEqual(set(person), {
+            "id", "media", "on_duty", "attendance_overlay", "description",
+        })
+
     def test_removed_apple_archive_is_not_accessible(self):
         for category in (None, "small", "red"):
             with self.subTest(category=category), self.assertRaises(ValueError):
@@ -106,3 +145,18 @@ class DeliveryArchiveTests(unittest.TestCase):
                             patch.object(api_server, "_telegram_image", return_value=Response("photo")), \
                             patch.object(api_server, "cached_video_response", return_value=Response("video")):
                         self.assertEqual(client.get("/delivery-media/1").status_code, expected)
+
+    def test_duplicate_source_media_link_remains_available(self):
+        target = self.row(1, 10)
+        target.update(venue_id=7, file_id="same-file", file_unique_id="same-unique",
+                      deleted_at=None, merged_into_id=None, consent_status="granted")
+        newer = {**target, "id": 2, "message_id": 2}
+        conn = MagicMock()
+        cur = conn.cursor.return_value.__enter__.return_value
+        cur.fetchone.return_value = target
+        cur.fetchall.return_value = [newer, target]
+        with patch.object(api_server, "get_db_connection", return_value=conn), \
+                patch.object(api_server, "_telegram_image", return_value=Response("photo")):
+            response = api_server.app.test_client().get("/delivery-media/1")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data, b"photo")

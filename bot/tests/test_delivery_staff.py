@@ -32,7 +32,7 @@ class DeliveryStaffTest(unittest.TestCase):
                      "created_at": timestamp, "image_hash": "0000000000000001" if kind == "photo" else None}
             cur.fetchall.side_effect = [
                 [person], [old, newer], [],
-                [{"id": 99, "person_id": 7, "media_type": "photo", "created_at": now}],
+                [], [],
             ]
             with self.subTest(now=now, timestamp=timestamp, kind=kind), \
                     patch.object(delivery_staff, "get_conn", return_value=conn), \
@@ -196,45 +196,16 @@ class DeliveryStaffTest(unittest.TestCase):
         self.assertEqual(first, second)
         self.assertNotEqual(first, separate_channel)
 
-    def test_duplicate_photo_reuses_existing_profile(self):
-        cur = MagicMock()
-        cur.fetchall.return_value = [
-            {"id": 5, "image_hash": "0000000000000000", "person_id": 42},
-        ]
-        row = {
-            "id": 6, "venue_id": 7, "channel_id": "-100123",
-            "message_id": 12, "media_type": "photo",
-            "image_hash": "0000000000000001", "person_id": None,
-        }
-        with patch.object(delivery_staff, "_ensure_person") as create:
-            person_id = delivery_staff._matching_photo_person(cur, row)
-        self.assertEqual(person_id, 42)
-        create.assert_not_called()
-
-    def test_new_photo_gets_individual_profile(self):
-        cur = MagicMock()
-        cur.fetchall.return_value = [
-            {"id": 5, "image_hash": "0000000000000000", "person_id": 42},
-        ]
-        row = {
-            "id": 6, "venue_id": 7, "channel_id": "-100123",
-            "message_id": 12, "media_type": "photo",
-            "image_hash": "ffffffffffffffff", "person_id": None,
-        }
-        with patch.object(delivery_staff, "_ensure_person", return_value=43) as create:
-            person_id = delivery_staff._matching_photo_person(cur, row)
-        self.assertEqual(person_id, 43)
-        create.assert_called_once_with(cur, row)
-
-    def test_profile_media_hides_duplicate_images_but_keeps_videos(self):
+    def test_profile_media_hides_exact_duplicates_but_not_similar_photos(self):
         media = [
-            {"id": 1, "media_type": "photo", "image_hash": "0000000000000000"},
-            {"id": 2, "media_type": "photo", "image_hash": "0000000000000001"},
-            {"id": 3, "media_type": "video", "image_hash": None},
+            {"id": 1, "media_type": "photo", "file_id": "same", "image_hash": "0000000000000000"},
+            {"id": 2, "media_type": "photo", "file_id": "same", "image_hash": "0000000000000001"},
+            {"id": 3, "media_type": "video", "file_id": "video"},
+            {"id": 4, "media_type": "photo", "file_id": "different", "image_hash": "0000000000000001"},
         ]
         self.assertEqual(
             [item["id"] for item in delivery_staff._unique_profile_media(media)],
-            [1, 3],
+            [1, 3, 4],
         )
 
     def test_existing_album_profiles_are_split_by_unique_photo(self):

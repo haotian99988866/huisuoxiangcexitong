@@ -14,7 +14,7 @@ from movies import (
 )
 from music import audio_file as music_audio_file
 from music_stream import RemoteAudio, audio_response as music_stream_response
-from delivery_posts import public_person_media
+from delivery_posts import permitted_rows
 
 media_blueprint = Blueprint("media", __name__)
 
@@ -273,7 +273,7 @@ def delivery_media(media_id):
                 """
                 SELECT m.id,m.person_id,m.venue_id,m.channel_id,m.message_id,
                        m.media_group_id,m.media_type,m.file_id,m.caption,m.age,
-                       m.ocr_text,m.image_hash,m.created_at,
+                       m.ocr_text,m.image_hash,m.created_at,m.file_unique_id,m.content_sha256,m.ingest_status,
                        p.deleted_at,p.merged_into_id,p.consent_status
                 FROM delivery_media m
                 LEFT JOIN delivery_people p ON p.id=m.person_id
@@ -294,18 +294,21 @@ def delivery_media(media_id):
                 cur.execute(
                     """
                     SELECT id,person_id,message_id,channel_id,media_group_id,
-                           media_type,caption,age,ocr_text,image_hash,created_at
+                           media_type,caption,age,ocr_text,image_hash,created_at,file_id,file_unique_id,content_sha256
                     FROM delivery_media
-                    WHERE person_id=%s AND media_type IN ('photo','video')
+                    WHERE (person_id=%s OR
+                           (venue_id=%s AND channel_id=%s AND media_group_id=%s))
+                      AND media_type IN ('photo','video')
                     ORDER BY created_at DESC,id DESC
                     """,
-                    (target["person_id"],),
+                    (target["person_id"], target["venue_id"], target["channel_id"],
+                     target["media_group_id"]),
                 )
             elif target["media_group_id"]:
                 cur.execute(
                     """
                     SELECT id,person_id,message_id,channel_id,media_group_id,
-                           media_type,caption,age,ocr_text,image_hash,created_at
+                           media_type,caption,age,ocr_text,image_hash,created_at,file_id,file_unique_id,content_sha256
                     FROM delivery_media
                     WHERE venue_id=%s AND channel_id=%s AND media_group_id=%s
                       AND media_type IN ('photo','video')
@@ -327,7 +330,7 @@ def delivery_media(media_id):
     finally:
         if conn is not None:
             conn.close()
-    visible_ids = {item["id"] for item in public_person_media(rows)}
+    visible_ids = {item["id"] for item in permitted_rows(rows)}
     if media_id not in visible_ids:
         return jsonify({"error": "找不到该媒体"}), 404
     if target["media_type"] == "photo":

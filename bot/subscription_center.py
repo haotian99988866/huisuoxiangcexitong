@@ -181,6 +181,7 @@ def delivery_publication(cur, venue_id, start, end, after):
     cur.execute("""SELECT m.* FROM delivery_media m JOIN delivery_people p ON p.id=m.person_id
         WHERE p.venue_id=%s AND m.venue_id=p.venue_id AND p.deleted_at IS NULL
         AND p.merged_into_id IS NULL AND p.consent_status='granted'
+        AND m.ingest_status='ready'
         AND m.media_type IN ('photo','video') ORDER BY m.message_id DESC,m.id DESC""", (venue_id,))
     groups = {}
     for row in cur.fetchall():

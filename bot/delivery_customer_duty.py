@@ -28,7 +28,8 @@ def member_row(cur, person_id, lock=False):
 
 def published_at(member, start, end, after=None):
     publication = attendance_publication(
-        member["channel_media"], member["public_media"], start, end, current_shift_window(start)[2])
+        [row for row in member["channel_media"] if row.get("ingest_status", "ready") == "ready"],
+        member["public_media"], start, end, current_shift_window(start)[2])
     return publication if publication and (after is None or publication > after) else None
 
 
@@ -43,7 +44,8 @@ def catalog_status(venue_id, user_id):
             cur.execute("SELECT m.* FROM delivery_media m JOIN delivery_people p ON p.id=m.person_id "
                         "WHERE p.venue_id=%s AND m.venue_id=p.venue_id AND p.deleted_at IS NULL "
                         "AND p.merged_into_id IS NULL AND p.consent_status='granted' "
-                        "AND m.media_type IN ('photo','video') ORDER BY m.message_id DESC,m.id DESC", (venue_id,))
+                        "AND m.media_type IN ('photo','video') "
+                        "ORDER BY m.message_id DESC,m.id DESC", (venue_id,))
             groups = {}
             for row in cur.fetchall():
                 groups.setdefault(row["person_id"], []).append(row)

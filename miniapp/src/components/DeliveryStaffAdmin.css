@@ -6,6 +6,7 @@
 }
 
 .delivery-staff-detail input,
+.delivery-staff-detail select,
 .delivery-staff-detail textarea {
   width: 100%;
   min-height: 42px;
@@ -15,6 +16,40 @@
   background: var(--home-surface, #fff);
   color: var(--ink-text, #28231d);
   box-sizing: border-box;
+}
+
+.delivery-pending {
+  border: 1px solid var(--ink-line);
+  border-radius: 12px;
+  padding: 12px;
+  margin-bottom: 16px;
+}
+
+.delivery-pending label,
+.delivery-pending-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.delivery-pending .staff-card {
+  padding: 10px;
+}
+
+.delivery-pending label,
+.delivery-pending a,
+.delivery-pending select,
+.delivery-pending button {
+  min-height: 44px;
+}
+
+.delivery-pending-actions {
+  margin-top: 12px;
+}
+
+.delivery-pending-actions select {
+  max-width: 100%;
 }
 
 .delivery-staff-description {

@@ -22,6 +22,7 @@ from urllib.parse import quote, urlsplit
 
 from delivery_posts import (
     build_delivery_posts, filter_delivery_posts, public_person_media, attendance_publication,
+    permitted_rows,
 )
 from delivery_age import extract_work_no, parse_price_table, price_for_work_no
 from image_hash import ImageDeduper, ensure_columns as ensure_image_hash_columns
@@ -345,11 +346,13 @@ def delivery_archive(venue_id, category=None):
                 """
                 SELECT m.id, m.person_id, m.message_id, m.channel_id,
                        m.media_group_id, m.media_type, m.caption, m.age,
-                       m.ocr_text, m.image_hash, m.created_at, m.archive_only
+                       m.ocr_text, m.image_hash, m.created_at, m.archive_only,
+                       m.file_id,m.file_unique_id,m.content_sha256,m.ingest_status
                 FROM delivery_media m
                 LEFT JOIN delivery_people p ON p.id=m.person_id
                 WHERE m.venue_id=%s AND (
                     m.media_type='text' OR
+                    m.person_id IS NULL OR
                     (p.deleted_at IS NULL AND p.merged_into_id IS NULL
                      AND p.consent_status='granted' AND p.id IS NOT NULL))
                 ORDER BY m.message_id DESC
@@ -359,9 +362,10 @@ def delivery_archive(venue_id, category=None):
     finally:
         conn.close()
     categories = classify_apple_rows(rows) if venue_id == 10 else {}
+    permitted = {row["id"] for row in permitted_rows(rows)}
     grouped = {}
     for row in rows:
-        if row["media_type"] in {"photo", "video"}:
+        if row["id"] in permitted and row["person_id"] is not None:
             grouped.setdefault(row["person_id"], []).append(row)
     people = []
     for person_id, media_rows in grouped.items():
@@ -369,13 +373,28 @@ def delivery_archive(venue_id, category=None):
         if not media:
             continue
         on_duty = attendance_publication(media_rows, media, start, end, shift) is not None
-        people.append({
+        person = {
             "id": person_id, "media": media, "on_duty": on_duty,
             "attendance_overlay": "今晚出勤" if on_duty else
             "本班未见照片" if shift == "晚班" else "外送仅晚班",
-        })
+        }
+        description = next(((row["caption"] or "").strip() for row in media_rows
+                            if (row["caption"] or "").strip()), "")
+        if description:
+            person["description"] = description
+        people.append(person)
+    provisional = []
+    for post in build_delivery_posts([row for row in rows
+                                      if row["id"] in permitted and row.get("person_id") is None]):
+        publication = attendance_publication(rows, post["media"], start, end, shift)
+        if publication is not None:
+            provisional.append({
+                "id": post["id"], "media": post["media"], "on_duty": True,
+                "attendance_overlay": "待关联档案", "provisional": True,
+                "description": post["description"],
+            })
     return {"venue_id": venue_id, "people": people, "shift": shift,
-            "shift_date": start.date().isoformat()}
+            "shift_date": start.date().isoformat(), "provisional": provisional}
 
 
 def cached_video_response(file_id, cache):
@@ -625,7 +644,7 @@ def webhook():
                   "admin_finance_category_restore",
                   "admin_finance_commissions", "admin_finance_void",
                   "admin_delivery_staff", "admin_delivery_staff_consent",
-                  "admin_delivery_staff_save", "admin_delivery_staff_merge",
+                  "admin_delivery_staff_save", "admin_delivery_staff_merge", "admin_delivery_ingest_resolve",
                   "admin_delivery_staff_match",
                   "admin_delivery_staff_description", "admin_delivery_staff_upload",
                   "admin_delivery_staff_attachment",
@@ -874,7 +893,7 @@ def webhook():
                     return jsonify({"error": "档案更新暂不可用，请刷新核对后重试"}), 503
             if action in {
                 "admin_delivery_staff", "admin_delivery_staff_consent",
-                "admin_delivery_staff_save", "admin_delivery_staff_merge",
+                "admin_delivery_staff_save", "admin_delivery_staff_merge", "admin_delivery_ingest_resolve",
                 "admin_delivery_staff_match",
                 "admin_delivery_staff_description", "admin_delivery_staff_upload",
                 "admin_delivery_staff_attachment",
@@ -884,6 +903,10 @@ def webhook():
                 try:
                     if action == "admin_delivery_staff":
                         return jsonify(delivery_staff.admin_listing(data.get("venue_id")))
+                    if action == "admin_delivery_ingest_resolve":
+                        from delivery_ingest import resolve_media
+                        return jsonify(resolve_media(data.get("venue_id"), data.get("media_ids"),
+                                                     data.get("target_id"), user["id"]))
                     if action in {"admin_delivery_staff_delete", "admin_delivery_staff_attachment_delete"}:
                         if action == "admin_delivery_staff_attachment_delete" and data.get("attachment_id") is None:
                             raise ValueError("请选择需要删除的补充媒体")
@@ -1397,14 +1420,15 @@ def webhook():
                 if venue["id"] in DELIVERY_VENUE_IDS:
                     cur.execute(
                         """
-                        SELECT id, person_id, message_id, channel_id, media_group_id, media_type, caption, age, ocr_text,
-                               image_hash
-                        FROM delivery_media
-                        WHERE venue_id = %s
-                              AND archive_only=FALSE
-                              AND created_at >= %s AND created_at < %s
-                        ORDER BY message_id DESC
-                        LIMIT 200
+                        SELECT m.id,m.person_id,m.message_id,m.channel_id,m.media_group_id,m.media_type,
+                               m.caption,m.age,m.ocr_text,m.image_hash,m.file_id,m.file_unique_id,
+                               m.content_sha256,m.ingest_status
+                        FROM delivery_media m LEFT JOIN delivery_people p ON p.id=m.person_id
+                        WHERE m.venue_id = %s AND m.archive_only=FALSE
+                              AND m.created_at >= %s AND m.created_at < %s
+                              AND (m.person_id IS NULL OR (p.deleted_at IS NULL
+                                   AND p.merged_into_id IS NULL AND p.consent_status='granted'))
+                        ORDER BY m.message_id DESC,m.id DESC
                         """,
                         (venue["id"], shift_start, shift_end),
                     )
