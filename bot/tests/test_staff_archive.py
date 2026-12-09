@@ -8,6 +8,38 @@ from customer_records import RecordConflict
 
 
 class StaffArchiveTests(unittest.TestCase):
+    def test_mingxi_old_draft_does_not_replace_current_shift(self):
+        import main
+        message = SimpleNamespace(
+            chat=SimpleNamespace(id=-1002323001411),
+            message_id=123,
+            date=datetime(2026, 12, 9, 21, 18).timestamp(),
+            text="2026年12月8日 晚班出勤\n9牌989",
+            caption=None,
+        )
+        with patch.object(main, "record_channel_activity"), \
+                patch.object(main, "save_ktv_text"), \
+                patch.object(main, "save_delivery_text", return_value=False), \
+                patch.object(main, "save_daily_attendance") as save:
+            main.handle_attendance_text(message)
+        save.assert_not_called()
+
+    def test_mingxi_current_overnight_draft_is_accepted(self):
+        import main
+        message = SimpleNamespace(
+            chat=SimpleNamespace(id=-1002323001411),
+            message_id=124,
+            date=datetime(2026, 12, 10, 1).timestamp(),
+            text="2026年12月9日 晚班出勤\n9牌989",
+            caption=None,
+        )
+        with patch.object(main, "record_channel_activity"), \
+                patch.object(main, "save_ktv_text"), \
+                patch.object(main, "save_delivery_text", return_value=False), \
+                patch.object(main, "save_daily_attendance", side_effect=RuntimeError("accepted")):
+            with self.assertRaisesRegex(RuntimeError, "accepted"):
+                main.handle_attendance_text(message)
+
     def test_dalang_duty_summary_does_not_create_attendance(self):
         import main
         message = SimpleNamespace(

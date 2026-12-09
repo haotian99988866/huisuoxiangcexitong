@@ -164,7 +164,7 @@ def _delete_history(cur, attendance):
 
 def start_current_shift(published_at, *, bot=None, now=None):
     """Keep the current roster and queue all photos from the immediately prior shift."""
-    shift_start, shift_end, _ = current_shift_window(published_at)
+    shift_start, shift_end, shift = current_shift_window(published_at)
     active_start = current_shift_window(now or datetime.now())[0]
     if shift_start != active_start:
         return False
@@ -198,11 +198,12 @@ def start_current_shift(published_at, *, bot=None, now=None):
                     """
                     SELECT id, duty_date, duty_shift
                     FROM attendance_daily
-                    WHERE venue_id = %s AND created_at >= %s AND created_at < %s
+                    WHERE venue_id = %s AND duty_date = %s AND duty_shift = %s
+                      AND created_at >= %s AND created_at < %s
                     ORDER BY created_at DESC, id DESC
                     LIMIT 1 FOR UPDATE
                     """,
-                    (PLATE_VENUE_ID, shift_start, shift_end),
+                    (PLATE_VENUE_ID, shift_start.date(), shift, shift_start, shift_end),
                 )
                 attendance = cur.fetchone()
                 if not attendance:

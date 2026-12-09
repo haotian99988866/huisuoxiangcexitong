@@ -1202,6 +1202,24 @@ def handle_attendance_text(message):
         logger.info("出勤公告未匹配会所 chat=%s", chat_id)
         return
 
+    if venue_config["venue_id"] == PLATE_CODE_VENUE_ID:
+        from duty_shift import canonical_shift_name, current_shift_window
+
+        parsed = parse_plate_attendance_text(text)
+        published_at = datetime.fromtimestamp(message.date)
+        shift_start, _, _ = current_shift_window(published_at)
+        if parsed["duty_date"]:
+            shift = canonical_shift_name(parsed["duty_shift"], published_at)
+            roster_start = datetime.combine(
+                parsed["duty_date"], datetime.min.time()
+            ).replace(hour=18 if shift == "晚班" else 6)
+            if roster_start < shift_start:
+                logger.warning(
+                    "忽略名玺旧班次出勤公告 msg=%s roster=%s shift=%s published=%s",
+                    message.message_id, parsed["duty_date"], shift, published_at,
+                )
+                return
+
     # 解析并保存出勤
     ok, msg = save_daily_attendance(venue_config["venue_id"], text)
     logger.info("出勤同步结果 venue=%s msg=%s", venue_config["venue_name"], msg)

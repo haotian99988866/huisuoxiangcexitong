@@ -11,6 +11,7 @@ from telebot import apihelper
 from db import get_conn
 import mingxi_shift_cleanup as cleanup
 import mingxi_channel_album
+import technician_photo_ocr
 
 
 class MingxiShiftCleanupTests(unittest.TestCase):
@@ -59,7 +60,7 @@ class MingxiShiftCleanupTests(unittest.TestCase):
                     """CREATE TABLE attendance_daily (
                         id BIGINT PRIMARY KEY, venue_id INT, duty_date DATE,
                         duty_shift VARCHAR(16), technician_codes TEXT,
-                        created_at DATETIME)"""
+                        created_at DATETIME, attendance_origin VARCHAR(16) DEFAULT 'text')"""
                 )
                 cur.execute(
                     """CREATE TABLE attendance_groups (
@@ -147,7 +148,7 @@ class MingxiShiftCleanupTests(unittest.TestCase):
 
     def test_rollover_keeps_only_current_shift_attendance_and_queues_previous_photos(self):
         self.sql(
-            """INSERT INTO attendance_daily VALUES
+            """INSERT INTO attendance_daily (id,venue_id,duty_date,duty_shift,technician_codes,created_at) VALUES
                 (1,2,'2026-11-23','晚班','101','2026-11-23 18:05:00'),
                 (2,2,'2026-11-24','白班','202','2026-11-24 06:05:00')"""
         )
@@ -200,6 +201,54 @@ class MingxiShiftCleanupTests(unittest.TestCase):
             )},
             {501: "queued", 502: "queued", 503: "retained", 504: "retained"},
         )
+
+    def test_recent_old_date_roster_never_replaces_current_overnight_roster(self):
+        self.sql(
+            """INSERT INTO attendance_daily (id,venue_id,duty_date,duty_shift,technician_codes,created_at) VALUES
+                (1,2,'2026-12-09','晚班','7777,989','2026-12-09 21:16:00'),
+                (2,2,'2026-12-08','晚班','608','2026-12-09 21:18:00')"""
+        )
+        self.sql("INSERT INTO staff_rosters VALUES(1,2,'2026-12-09','晚班','[]','current','2026-12-09 21:16:00')")
+        cleanup.start_current_shift(
+            datetime(2026, 12, 9, 21, 19), now=datetime(2026, 12, 10, 3)
+        )
+        self.assertEqual(self.sql("SELECT id,technician_codes FROM attendance_daily WHERE venue_id=2"),
+                         [{"id": 1, "technician_codes": "7777,989"}])
+        self.assertEqual(self.sql("SELECT source_id FROM staff_rosters WHERE venue_id=2"),
+                         [{"source_id": 1}])
+
+    def test_wrong_shift_roster_does_not_trigger_cleanup(self):
+        self.sql(
+            """INSERT INTO attendance_daily (id,venue_id,duty_date,duty_shift,technician_codes,created_at) VALUES
+                (1,2,'2026-12-09','白班','101','2026-12-09 21:18:00')"""
+        )
+        self.seed_photo(101, 501, datetime(2026, 12, 9, 9))
+        cleanup.ensure_tables()
+        self.assertFalse(cleanup.start_current_shift(
+            datetime(2026, 12, 9, 21, 19), now=datetime(2026, 12, 10, 3)
+        ))
+        self.assertEqual(self.sql("SELECT id FROM attendance_daily"), [{"id": 1}])
+        self.assertEqual(self.sql("SELECT status FROM mingxi_shift_media WHERE message_id=501"),
+                         [{"status": "retained"}])
+
+    def test_photo_ignores_old_roster_saved_during_current_shift(self):
+        self.sql(
+            """INSERT INTO attendance_daily (id,venue_id,duty_date,duty_shift,technician_codes,created_at)
+               VALUES(1,2,'2026-12-08','晚班','608','2026-12-09 21:18:00')"""
+        )
+        save_conn = Mock()
+        save_cursor = Mock()
+        save_cursor.lastrowid = 42
+        save_conn.cursor.return_value = save_cursor
+        with patch.object(technician_photo_ocr, "get_conn", side_effect=[self.connect(), save_conn]), \
+                patch.object(technician_photo_ocr, "compute_hash", return_value="hash"):
+            result = technician_photo_ocr.save_technician_photo(
+                2, cleanup.MINGXI_CHANNEL_ID, 123, "file", b"image",
+                datetime(2026, 12, 10).date(), published_at=datetime(2026, 12, 10, 1),
+                detections=[(None, "工号：7777", 0.95)],
+            )
+        self.assertEqual(result["duty_date"], datetime(2026, 12, 9).date())
+        self.assertEqual(result["technician_code"], "7777")
 
     def test_photo_deletion_cleans_only_orphaned_archive_photo_and_index(self):
         old = datetime(2026, 11, 23, 20)

@@ -393,10 +393,16 @@ def listing(data, admin=False):
     conn = get_conn()
     try:
         with conn.cursor() as cur:
+            shift_guard = ""
+            roster_args = (venue_id, start, end)
+            if venue_id == 2:
+                shift_guard = " AND duty_date=%s AND shift=%s"
+                roster_args += (start.date(), shift)
             cur.execute(
                 "SELECT members_json,shift FROM staff_rosters WHERE venue_id=%s "
-                "AND published_at>=%s AND published_at<%s ORDER BY published_at DESC,source_id DESC LIMIT 1",
-                (venue_id, start, end))
+                "AND published_at>=%s AND published_at<%s" + shift_guard
+                + " ORDER BY published_at DESC,source_id DESC LIMIT 1",
+                roster_args)
             roster = cur.fetchone()
             duty_ids = json.loads(roster["members_json"]) if roster else []
             photo_duty_ids = []

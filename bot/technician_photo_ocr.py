@@ -491,16 +491,22 @@ def save_technician_photo(
     try:
         cur = conn.cursor()
         if venue_id in SHIFT_VENUE_IDS:
-            shift_start, shift_end, _ = current_shift_window(published_at)
+            shift_start, shift_end, shift = current_shift_window(published_at)
+            shift_guard = ""
+            params = (venue_id, shift_start, shift_end)
+            if venue_id == 2:
+                shift_guard = " AND duty_date = %s AND duty_shift = %s"
+                params += (shift_start.date(), shift)
             cur.execute(
-                """
+                f"""
                 SELECT duty_date, technician_codes, attendance_origin
                 FROM attendance_daily
                 WHERE venue_id = %s AND created_at >= %s AND created_at < %s
+                {shift_guard}
                 ORDER BY created_at DESC, id DESC
                 LIMIT 1
                 """,
-                (venue_id, shift_start, shift_end),
+                params,
             )
         else:
             cur.execute(
