@@ -38,7 +38,6 @@ export default function VenueChrome({
   hasStaffArchive,
   venuePaused,
   attendanceViewLabel,
-  isDeliveryDayShift,
   dutyLabel,
   onDutyCount,
 }) {
@@ -201,8 +200,6 @@ export default function VenueChrome({
                 <>
                   {venuePaused ? '暂停营业' : <>包房 <strong style={{ fontSize: '15px' }}>{(selectedVenue.ktv_videos || []).length}</strong> 间</>}
                 </>
-              ) : isDeliveryDayShift ? (
-                <>白班请单独联系</>
               ) : (
                 <>
                   {dutyLabel} <strong style={{ fontSize: '15px' }}>{onDutyCount}</strong>{' '}

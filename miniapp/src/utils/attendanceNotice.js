@@ -13,7 +13,9 @@ export function staffAttendanceNotice({
 
 export function deliveryAttendanceNotice({ photoFirst, attendanceOnly, visibleCount, shift }) {
   if (!photoFirst || !attendanceOnly || visibleCount) return null
-  return shift === '白班'
-    ? { title: '西港外送只展示晚班出勤', description: '当前为白班时间，晚班出勤将在此展示。' }
-    : { title: '晚班出勤暂无可展示档案', description: '当前没有可展示的晚班出勤档案。' }
+  const currentShift = shift || '本班'
+  return {
+    title: `${currentShift}暂无可展示出勤档案`,
+    description: `当前没有可展示的${currentShift}外送出勤档案。`,
+  }
 }

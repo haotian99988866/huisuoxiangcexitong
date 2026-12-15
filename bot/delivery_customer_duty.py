@@ -29,7 +29,7 @@ def member_row(cur, person_id, lock=False):
 def published_at(member, start, end, after=None):
     publication = attendance_publication(
         [row for row in member["channel_media"] if row.get("ingest_status", "ready") == "ready"],
-        member["public_media"], start, end, current_shift_window(start)[2])
+        member["public_media"], start, end)
     return publication if publication and (after is None or publication > after) else None
 
 
@@ -57,7 +57,7 @@ def catalog_status(venue_id, user_id):
             for person_id, rows in groups.items():
                 media = public_person_media(rows)
                 if media:
-                    publication = attendance_publication(rows, media, start, end, shift)
+                    publication = attendance_publication(rows, media, start, end)
                     states[str(person_id)] = state_result(subscriptions.get(person_id), True, publication, shift, end)
                     states[str(person_id)]["cover"] = next(
                         (item["id"] for item in media if item["type"] == "photo"), None)

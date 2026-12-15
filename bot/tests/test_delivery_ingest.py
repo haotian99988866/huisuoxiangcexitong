@@ -171,7 +171,7 @@ class DeliveryIngestMySQLTests(unittest.TestCase):
         media = public_person_media(rows)
         self.assertEqual(len(media), 3)
         self.assertIn(newest, {item["id"] for item in media})
-        self.assertEqual(attendance_publication(rows, media, start, end, "晚班"), start + timedelta(hours=1))
+        self.assertEqual(attendance_publication(rows, media, start, end), start + timedelta(hours=1))
 
     def test_conflicting_existing_people_are_not_merged_and_new_material_can_be_resolved(self):
         self.add("a")

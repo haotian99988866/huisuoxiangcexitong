@@ -15,14 +15,15 @@ class DeliveryArchiveTests(unittest.TestCase):
             "created_at": datetime(2026, 11, 4, 20),
         }
 
-    def catalog(self, rows, venue=7, category=None):
+    def catalog(self, rows, venue=7, category=None, window=None):
         conn = MagicMock()
         cur = conn.cursor.return_value.__enter__.return_value
         cur.fetchall.return_value = rows
+        window = window or (
+            datetime(2026, 11, 4, 18), datetime(2026, 11, 5, 6), "晚班",
+        )
         with patch.object(api_server, "get_db_connection", return_value=conn), \
-                patch.object(api_server, "current_shift_window", return_value=(
-                    datetime(2026, 11, 4, 18), datetime(2026, 11, 5, 6), "晚班",
-                )):
+                patch.object(api_server, "current_shift_window", return_value=window):
             result = api_server.delivery_archive(venue, category)
         query = cur.execute.call_args.args[0]
         self.assertIn("p.deleted_at IS NULL", query)
@@ -40,6 +41,52 @@ class DeliveryArchiveTests(unittest.TestCase):
         self.assertTrue(result["people"][2]["on_duty"])
         self.assertEqual(set(result["people"][2]), {"id", "media", "on_duty", "attendance_overlay"})
         self.assertEqual(result["people"][2]["media"], [{"id": 1, "type": "photo"}])
+
+    def test_day_shift_publication_is_included_in_delivery_archive_attendance(self):
+        start = datetime(2026, 11, 5, 6)
+        end = datetime(2026, 11, 5, 18)
+        row = self.row(1, 1)
+        row["created_at"] = start
+        result = self.catalog([row], window=(start, end, "白班"))
+        self.assertTrue(result["people"][0]["on_duty"])
+        self.assertEqual(result["people"][0]["attendance_overlay"], "白班出勤")
+
+    def test_get_venues_returns_delivery_posts_in_both_shift_windows(self):
+        venue = {
+            "id": 7, "name": "西港外送", "address": "", "phone": "",
+            "business_hours": "", "map_url": "", "cover_image": "",
+            "search_tags": "", "technician_codes": "", "status": "active",
+            "operational_status": None, "last_channel_message_at": None,
+        }
+        for start, end, shift in (
+            (datetime(2026, 11, 5, 6), datetime(2026, 11, 5, 18), "白班"),
+            (datetime(2026, 11, 5, 18), datetime(2026, 11, 6, 6), "晚班"),
+        ):
+            row = {
+                "id": 1, "person_id": 12, "message_id": 100, "channel_id": "-100123",
+                "media_group_id": None, "media_type": "photo", "caption": "",
+                "age": 23, "ocr_text": "", "image_hash": None, "file_id": "file",
+                "file_unique_id": "unique", "content_sha256": None, "ingest_status": "ready",
+                "created_at": start,
+            }
+            conn = MagicMock()
+            cur = conn.cursor.return_value
+            cur.fetchall.side_effect = [[venue], [row], []]
+            cur.fetchone.return_value = None
+            with self.subTest(shift=shift), \
+                    patch.object(api_server, "get_db_connection", return_value=conn), \
+                    patch("price_catalog.read_catalog", return_value=({}, None)), \
+                    patch("price_catalog.delivery_label", return_value="外送"), \
+                    patch("venue_status.ensure_tables"), \
+                    patch.object(api_server, "current_shift_window", return_value=(start, end, shift)), \
+                    patch.object(api_server, "attach_delivery_archive_media"):
+                response = api_server.app.test_client().post(
+                    "/webhook", json={"action": "get_venues"},
+                )
+            self.assertEqual(response.status_code, 200)
+            result = response.json["venues"][0]
+            self.assertEqual(result["current_shift"], shift)
+            self.assertEqual(len(result["delivery_posts"]), 1)
 
     def test_historical_archive_does_not_require_current_duty(self):
         row = self.row(1, 1)

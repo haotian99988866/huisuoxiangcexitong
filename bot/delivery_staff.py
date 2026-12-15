@@ -611,15 +611,14 @@ def admin_listing(venue_id):
                     media_by_person[media["person_id"]].append(media)
             for person in people:
                 all_media = media_by_person.get(person["id"], [])
-                person["on_duty"] = shift == "晚班" and any(
+                person["on_duty"] = any(
                     item["media_type"] == "photo"
                     and not item.get("archive_only", False)
                     and shift_start <= item["created_at"] < shift_end
                     for item in all_media
                 )
                 person["attendance_overlay"] = (
-                    "今晚出勤" if person["on_duty"] else
-                    "本班未见照片" if shift == "晚班" else "外送仅晚班"
+                    f"{shift}出勤" if person["on_duty"] else "本班未见照片"
                 )
                 person["media"] = _unique_profile_media(
                     all_media

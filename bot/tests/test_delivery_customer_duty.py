@@ -42,7 +42,7 @@ class DeliveryCustomerDutyTests(unittest.TestCase):
             with self.subTest(member=value):
                 self.assertFalse(delivery.eligible(value))
 
-    def test_night_photos_and_videos_obey_subscription_and_window_boundaries(self):
+    def test_day_and_night_photos_and_videos_obey_subscription_and_window_boundaries(self):
         subscription = START + timedelta(hours=1)
         self.assertEqual(delivery.published_at(member(), START, END, subscription), START + timedelta(hours=2))
         self.assertEqual(delivery.published_at(member([media(age=None)]), START, END, subscription), START + timedelta(hours=2))
@@ -58,9 +58,15 @@ class DeliveryCustomerDutyTests(unittest.TestCase):
                 self.assertIsNone(delivery.published_at(member(rows), START, END, subscription))
         self.assertEqual(delivery.published_at(member([media(created_at=START)]), START, END), START)
         day = START.replace(hour=6)
-        self.assertIsNone(delivery.published_at(member([media(created_at=day + timedelta(hours=1))]), day, START))
-        self.assertIsNone(delivery.published_at(
-            member([media(kind="video", created_at=day + timedelta(hours=1))]), day, START))
+        self.assertEqual(delivery.published_at(member([media(created_at=day)]), day, START), day)
+        self.assertEqual(
+            delivery.published_at(member([media(created_at=day + timedelta(hours=1))]), day, START),
+            day + timedelta(hours=1),
+        )
+        self.assertEqual(
+            delivery.published_at(member([media(kind="video", created_at=day + timedelta(hours=1))]), day, START),
+            day + timedelta(hours=1),
+        )
 
     def test_exact_video_republication_updates_attendance_without_duplicating_archive(self):
         rows = [media(2, kind="video", file_unique_id="same"),

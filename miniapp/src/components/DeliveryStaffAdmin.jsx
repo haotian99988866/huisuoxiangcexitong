@@ -286,7 +286,7 @@ export default function DeliveryStaffAdmin({ venue, archive = false }) {
         </div>}
       </section>}
       <p className="staff-meta">全部人员 · {people.length} 份档案 · {data.shift_date} {data.shift}
-        {data.shift === '晚班' && ` · 今晚出勤 ${data.on_duty_count} 位`}</p>
+        {` · ${data.shift}出勤 ${data.on_duty_count} 位`}</p>
       {people.length === 0 && <p>暂无人员档案；新出勤素材匹配不到时会列在上方，供建立或关联档案。</p>}
       <div className="staff-grid">
         {people.map(member => {

@@ -14,7 +14,6 @@ import {
 
 export default function DeliveryBoard({
   selectedVenue,
-  isDeliveryDayShift,
   deliveryViewer,
   setDeliveryViewer,
   deliveryIndex,
@@ -36,21 +35,13 @@ export default function DeliveryBoard({
     return () => { document.body.style.overflow = previous }
   }, [deliveryViewer])
 
-  if (isDeliveryDayShift) {
-    return (
-      <NoticeCard icon="daylight" title="西港外送只展示晚班出勤" contactOnly>
-        当前为白班时间（06:00–18:00），白班外送请单独联系{contactName()}，<br />
-        晚班（18:00 起）内容将在此展示。
-      </NoticeCard>
-    )
-  }
-
   if (!Array.isArray(selectedVenue.delivery_posts)) return null
 
+  const shift = selectedVenue.current_shift || '本班'
   return (
     <div style={{ marginBottom: '24px' }}>
       <div style={{ ...attendanceHeadingRowStyle, marginBottom: '12px' }}>
-        <h3 style={attendanceInlineHeadingStyle}><ModuleIcon name="photo" />最新上新</h3>
+        <h3 style={attendanceInlineHeadingStyle}><ModuleIcon name="photo" />{shift}外送出勤</h3>
         <span style={recentUpdateStyle}>
           最近更新：{formatChannelMessageTime(selectedVenue.last_channel_message_at)}
         </span>
@@ -145,7 +136,7 @@ export default function DeliveryBoard({
           })}
         </div>
       ) : (
-        <NoticeCard icon="waiting" title="暂无内容">
+        <NoticeCard icon="waiting" title={`${shift}暂无内容`}>
           新内容发布后将在此展示，<br />如需了解详情请直接联系{contactName()}。
         </NoticeCard>
       )}

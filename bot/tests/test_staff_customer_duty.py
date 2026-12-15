@@ -189,6 +189,39 @@ class StaffCustomerDutyTests(unittest.TestCase):
             _, bot = self.worker(**changes)
             bot.send_message.assert_not_called()
 
+    def test_delivery_person_reminders_remain_limited_to_night_shift(self):
+        conn = MagicMock()
+        cur = conn.cursor.return_value.__enter__.return_value
+        cur.rowcount = 1
+        subscription = {
+            "person_id": 12, "user_id": 99, "enabled": True,
+            "subscribed_at": START + timedelta(minutes=1), "expires_at": None,
+        }
+        job = {
+            "person_id": 12, "user_id": 99, "duty_date": START.date(), "shift": "白班",
+            "published_at": START + timedelta(hours=2),
+        }
+        cur.fetchall.side_effect = [[subscription], [job]]
+        cur.fetchone.side_effect = [{"acquired": 1}, subscription, subscription]
+        member = {
+            "id": 12, "venue_id": 7, "venue": "外送", "deleted_at": None,
+            "merged_into_id": None, "consent_status": "granted",
+            "public_media": [{"id": 1, "type": "photo"}],
+        }
+        bot = MagicMock()
+        with patch.object(service, "get_conn", return_value=conn), \
+                patch.object(service, "member_row", return_value=member), \
+                patch.object(service, "published_at", return_value=job["published_at"]), \
+                patch.object(service, "current_shift_window", return_value=(START, END, "白班")):
+            service.deliver(bot, delivery=True)
+
+        bot.send_message.assert_not_called()
+        self.assertTrue(any(
+            call.args[0].startswith("UPDATE delivery_customer_notifications SET status=%s")
+            and call.args[1][0] == "cancelled"
+            for call in cur.execute.call_args_list
+        ))
+
     def test_worker_preserves_regular_massage_notification_copy(self):
         _, bot = self.worker(venue=1)
         self.assertIn("正规按摩出勤发布提醒", bot.send_message.call_args.args[1])

@@ -12,13 +12,15 @@ import delivery_staff
 class DeliveryStaffTest(unittest.TestCase):
     def test_attendance_uses_all_channel_photos_before_dedup_and_shift_boundaries(self):
         cases = [
-            (datetime(2026, 11, 4, 18), datetime(2026, 11, 4, 18), "photo", True, "今晚出勤"),
-            (datetime(2026, 11, 5, 1), datetime(2026, 11, 4, 23), "photo", True, "今晚出勤"),
-            (datetime(2026, 11, 5, 5, 59), datetime(2026, 11, 5, 5, 59), "photo", True, "今晚出勤"),
+            (datetime(2026, 11, 4, 18), datetime(2026, 11, 4, 18), "photo", True, "晚班出勤"),
+            (datetime(2026, 11, 5, 1), datetime(2026, 11, 4, 23), "photo", True, "晚班出勤"),
+            (datetime(2026, 11, 5, 5, 59), datetime(2026, 11, 5, 5, 59), "photo", True, "晚班出勤"),
             (datetime(2026, 11, 4, 20), datetime(2026, 11, 4, 17, 59), "photo", False, "本班未见照片"),
             (datetime(2026, 11, 4, 20), datetime(2026, 11, 5, 6), "photo", False, "本班未见照片"),
-            (datetime(2026, 11, 5, 6), datetime(2026, 11, 5, 5, 59), "photo", False, "外送仅晚班"),
-            (datetime(2026, 11, 5, 18), datetime(2026, 11, 4, 23), "photo", False, "本班未见照片"),
+            (datetime(2026, 11, 5, 6), datetime(2026, 11, 5, 6), "photo", True, "白班出勤"),
+            (datetime(2026, 11, 5, 17, 59), datetime(2026, 11, 5, 17, 59), "photo", True, "白班出勤"),
+            (datetime(2026, 11, 5, 18), datetime(2026, 11, 5, 17, 59), "photo", False, "本班未见照片"),
+            (datetime(2026, 11, 5, 18), datetime(2026, 11, 5, 18), "photo", True, "晚班出勤"),
             (datetime(2026, 11, 4, 20), datetime(2026, 11, 4, 19), "video", False, "本班未见照片"),
         ]
         from duty_shift import current_shift_window

@@ -372,11 +372,10 @@ def delivery_archive(venue_id, category=None):
         media = public_person_media(media_rows, categories, category)
         if not media:
             continue
-        on_duty = attendance_publication(media_rows, media, start, end, shift) is not None
+        on_duty = attendance_publication(media_rows, media, start, end) is not None
         person = {
             "id": person_id, "media": media, "on_duty": on_duty,
-            "attendance_overlay": "今晚出勤" if on_duty else
-            "本班未见照片" if shift == "晚班" else "外送仅晚班",
+            "attendance_overlay": f"{shift}出勤" if on_duty else "本班暂无可展示出勤",
         }
         description = next(((row["caption"] or "").strip() for row in media_rows
                             if (row["caption"] or "").strip()), "")
@@ -386,7 +385,7 @@ def delivery_archive(venue_id, category=None):
     provisional = []
     for post in build_delivery_posts([row for row in rows
                                       if row["id"] in permitted and row.get("person_id") is None]):
-        publication = attendance_publication(rows, post["media"], start, end, shift)
+        publication = attendance_publication(rows, post["media"], start, end)
         if publication is not None:
             provisional.append({
                 "id": post["id"], "media": post["media"], "on_duty": True,
@@ -1463,9 +1462,7 @@ def webhook():
                         attach_delivery_prices(
                             delivery_rows, posts, apple_price_tables(delivery_rows)
                         )
-                    venue["delivery_posts"] = (
-                        filter_delivery_posts(posts) if shift_name == "晚班" else []
-                    )
+                    venue["delivery_posts"] = filter_delivery_posts(posts)
                     attach_delivery_archive_media(venue["id"], delivery_rows, venue["delivery_posts"])
                 if venue["id"] in SHIFT_VENUE_IDS:
                     cur.execute(

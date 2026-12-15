@@ -26,13 +26,13 @@ export default function DeliveryArchive({ venue, photoFirst = false, attendanceO
   const dutyLabel = person => {
     if (person.provisional) return '待关联档案'
     const state = subscription.states?.[person.id]
-    return state ? state.published_at ? '今晚出勤' : state.shift === '晚班' ? '本班未见照片' : '外送仅晚班'
-      : person.attendance_overlay || (person.on_duty ? '今晚出勤' : '出勤记录待确认')
+    return state ? state.published_at ? `${state.shift}出勤` : '本班暂无可展示出勤'
+      : person.attendance_overlay || (person.on_duty ? `${data?.shift || '本班'}出勤` : '出勤记录待确认')
   }
   const shortOverlay = person => {
     const label = dutyLabel(person)
-    if (label === '今晚出勤') return '本班'
-    if (label === '外送仅晚班') return '仅晚班'
+    if (person.provisional) return '待关联档案'
+    if (person.on_duty) return '本班'
     if (label === '本班未见照片') return '待更新'
     return label
   }
@@ -90,9 +90,7 @@ export default function DeliveryArchive({ venue, photoFirst = false, attendanceO
   const pageMedia = selected ? photoFirst ? selected.media.slice(mediaIndex, mediaIndex + 1) : selected.media : []
   const move = direction => setMediaIndex(index => (index + direction + selected.media.length) % selected.media.length)
   const emptyMessage = attendanceOnly
-    ? data?.shift === '白班'
-      ? `西港外送仅展示晚班出勤。白班请联系${contactName()}，或先浏览技师档案。`
-      : '当前没有可展示的晚班出勤档案，可先浏览技师档案。'
+    ? `当前没有可展示的${data?.shift || '本班'}外送出勤档案，可先浏览技师档案。`
     : '暂无可展示的人员档案。'
   const attendanceNotice = data && deliveryAttendanceNotice({
     photoFirst, attendanceOnly, visibleCount: people.length, shift: data.shift,
@@ -101,7 +99,7 @@ export default function DeliveryArchive({ venue, photoFirst = false, attendanceO
     <div className="staff-heading">
       <h2>{photoFirst ? <>{attendanceOnly ? data?.shift || venue.current_shift || '晚班' : '相册'}
         {data && <span className="mingxi-personnel-count"> · {people.length}张卡片</span>}</> : '人员档案'}</h2>
-      {photoFirst && <span className="staff-heading-note">{attendanceOnly ? '仅晚班 · 发布非实时在岗' : '点击照片查看相册'}</span>}
+      {photoFirst && <span className="staff-heading-note">{attendanceOnly ? '发布不代表实时在岗' : '点击照片查看相册'}</span>}
       <button type="button" onClick={() => setAttempt(value => value + 1)}>刷新</button>
     </div>
     {error && <p role="alert" className="membership-error">{error}</p>}
@@ -141,7 +139,7 @@ export default function DeliveryArchive({ venue, photoFirst = false, attendanceO
                   ? <LazyMedia alt={`档案 #${person.id}`}
                     src={mediaUrl(`${API_BASE_URL}/delivery-media/${cover.id}?thumb=1`)} />
                   : <span>视频档案 · 点击查看</span>}
-                <span className={`staff-attendance-overlay${dutyLabel(person) === '今晚出勤' ? ' is-on-duty' : ''}`}>
+                <span className={`staff-attendance-overlay${person.on_duty ? ' is-on-duty' : ''}`}>
                   {photoFirst ? shortOverlay(person) : dutyLabel(person)}
                 </span>
               </div>

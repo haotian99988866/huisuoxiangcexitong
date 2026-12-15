@@ -181,15 +181,15 @@ export default function VenueList() {
   const isDelivery = DELIVERY_VENUE_IDS.has(selectedVenue?.id)
   const hasStaffArchive = STAFF_ARCHIVE_VENUE_IDS.includes(selectedVenue?.id) || isDelivery
   const showStaffArchiveView = showStaffArchive || (venuePaused && hasStaffArchive)
-  const attendanceViewLabel = isDelivery ? '晚班出勤' : currentShift === '晚班' ? '今晚出勤' : '今日出勤'
+  const attendanceViewLabel = isDelivery
+    ? `${currentShift || '晚班'}出勤`
+    : currentShift === '晚班' ? '今晚出勤' : '今日出勤'
   useEffect(() => {
     setShowStaffArchive(Boolean(deepAlbum || (venuePaused && hasStaffArchive)))
     setSelectedTechnicianCode('')
   }, [selectedVenue?.id, selectedVenue?.categoryKey, deepAlbum, venuePaused, hasStaffArchive])
-  const isDeliveryDayShift = deliveryCategories.length > 0 && currentShift === '白班'
   // 会所统一样式不展示推荐轮播，先露出名单
   const showRecommendations = isPhotoFirst && !isClubStyle
-    && !(isDeliveryDayShift && !showStaffArchive)
   const dutyShiftToday = currentShift || selectedVenue?.duty_shift_today
   const dutyLabel = currentShift ? `${currentShift}出勤` : '今日出勤'
   const serviceItems = selectedVenue?.service_items || []
@@ -349,7 +349,6 @@ export default function VenueList() {
         hasStaffArchive={hasStaffArchive}
         venuePaused={venuePaused}
         attendanceViewLabel={attendanceViewLabel}
-        isDeliveryDayShift={isDeliveryDayShift}
         dutyLabel={dutyLabel}
         onDutyCount={onDutyCount}
       />
@@ -416,10 +415,9 @@ export default function VenueList() {
               ? <DeliveryArchive key={deliveryCategoryKey(selectedVenue)} venue={selectedVenue} openPersonId={deepPersonId} />
               : <StaffGallery key={selectedVenue.id} venue={selectedVenue} venuePaused={venuePaused} openStaffId={deepStaffId} />
             : <>
-          {isDeliveryDayShift || Array.isArray(selectedVenue.delivery_posts) ? (
+          {Array.isArray(selectedVenue.delivery_posts) ? (
             <DeliveryBoard
               selectedVenue={selectedVenue}
-              isDeliveryDayShift={isDeliveryDayShift}
               deliveryViewer={deliveryViewer}
               setDeliveryViewer={setDeliveryViewer}
               deliveryIndex={deliveryIndex}

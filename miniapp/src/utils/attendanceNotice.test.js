@@ -24,9 +24,19 @@ test('staff notice does not call a published roster unsynced', () => {
   }
 })
 
-test('delivery notice distinguishes daytime and empty evening without claiming publication status', () => {
-  assert.match(deliveryAttendanceNotice({ photoFirst: true, attendanceOnly: true, visibleCount: 0, shift: '白班' }).title, /只展示晚班/)
-  assert.match(deliveryAttendanceNotice({ photoFirst: true, attendanceOnly: true, visibleCount: 0, shift: '晚班' }).title, /暂无可展示/)
+test('delivery notice reports an empty current shift without restricting daytime display', () => {
+  assert.deepEqual(deliveryAttendanceNotice({
+    photoFirst: true, attendanceOnly: true, visibleCount: 0, shift: '白班',
+  }), {
+    title: '白班暂无可展示出勤档案',
+    description: '当前没有可展示的白班外送出勤档案。',
+  })
+  assert.deepEqual(deliveryAttendanceNotice({
+    photoFirst: true, attendanceOnly: true, visibleCount: 0, shift: '晚班',
+  }), {
+    title: '晚班暂无可展示出勤档案',
+    description: '当前没有可展示的晚班外送出勤档案。',
+  })
   assert.equal(deliveryAttendanceNotice({ photoFirst: true, attendanceOnly: true, visibleCount: 1 }), null)
   assert.equal(deliveryAttendanceNotice({ photoFirst: true, attendanceOnly: false, visibleCount: 0 }), null)
 })

@@ -136,9 +136,7 @@ def public_person_media(rows, categories=None, category=None):
     return [item for post in posts for item in post["media"]]
 
 
-def attendance_publication(rows, media, start, end, shift):
-    if shift != "晚班":
-        return None
+def attendance_publication(rows, media, start, end):
     rows = permitted_rows(rows)
     visible_ids = {item["id"] for item in media}
     visible_keys = {key for row in rows if row["id"] in visible_ids for key in exact_media_keys(row)}

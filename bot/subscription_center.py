@@ -176,8 +176,8 @@ def save(data, user_id):
 
 
 def delivery_publication(cur, venue_id, start, end, after):
-    from delivery_customer_duty import eligible, published_at
-    from delivery_posts import public_person_media
+    from delivery_customer_duty import eligible
+    from delivery_posts import attendance_publication, public_person_media
     cur.execute("""SELECT m.* FROM delivery_media m JOIN delivery_people p ON p.id=m.person_id
         WHERE p.venue_id=%s AND m.venue_id=p.venue_id AND p.deleted_at IS NULL
         AND p.merged_into_id IS NULL AND p.consent_status='granted'
@@ -189,7 +189,10 @@ def delivery_publication(cur, venue_id, start, end, after):
     for rows in groups.values():
         member = {"venue_id": venue_id, "deleted_at": None, "merged_into_id": None,
                   "consent_status": "granted", "channel_media": rows, "public_media": public_person_media(rows)}
-        if eligible(member) and published_at(member, start, end, after):
+        public_photos = [item for item in member["public_media"] if item["type"] == "photo"]
+        ready_rows = [row for row in rows if row.get("ingest_status", "ready") == "ready"]
+        publication = attendance_publication(ready_rows, public_photos, start, end)
+        if eligible(member) and publication and (after is None or publication > after):
             return True
     return False
 
