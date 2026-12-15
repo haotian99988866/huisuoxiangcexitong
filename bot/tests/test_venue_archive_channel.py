@@ -199,6 +199,91 @@ class DalangChannelTests(unittest.TestCase):
         self.assertIn("staff_6_8", bot.send_photo.call_args.kwargs["reply_markup"]
                       .to_dict()["inline_keyboard"][0][0]["url"])
 
+    def test_deleted_staff_post_is_removed_and_marked_deleted(self):
+        bot, cur, conn = Mock(), Mock(), Mock()
+        cur.rowcount = 1
+        bot.delete_message.return_value = True
+        row = {"staff_id": 8, "message_id": 20055}
+
+        self.assertTrue(channel._delete_post(bot, cur, conn, row, venue_id=5))
+
+        bot.delete_message.assert_called_once_with(
+            STAFF_ARCHIVE_VENUES[5]["channel_id"], 20055,
+        )
+        self.assertEqual(
+            cur.execute.call_args_list[-1].args[1],
+            ("deleted", None, 8, 20055),
+        )
+        self.assertIn("wuxiang_archive_posts", cur.execute.call_args_list[-1].args[0])
+
+    def test_telegram_delete_refusal_is_recorded_without_blocking_publication(self):
+        bot, cur, conn = Mock(), Mock(), Mock()
+        cur.rowcount = 1
+        bot.delete_message.side_effect = apihelper.ApiTelegramException(
+            "deleteMessage", Mock(),
+            {"error_code": 400, "description": "Bad Request: message can't be deleted"},
+        )
+
+        channel._delete_post(
+            bot, cur, conn, {"staff_id": 8, "message_id": 20055}, venue_id=5,
+        )
+
+        update = cur.execute.call_args_list[-1]
+        self.assertIn("wuxiang_archive_posts", update.args[0])
+        self.assertEqual(update.args[1], ("delete_failed", "Telegram delete error 400", 8, 20055))
+
+    def test_telegram_delete_rate_limit_is_persisted_for_retry(self):
+        bot, cur, conn = Mock(), Mock(), Mock()
+        cur.rowcount = 1
+        bot.delete_message.side_effect = apihelper.ApiTelegramException(
+            "deleteMessage", Mock(),
+            {"error_code": 429, "description": "Too Many Requests",
+             "parameters": {"retry_after": 25}},
+        )
+
+        channel._delete_post(
+            bot, cur, conn, {"staff_id": 8, "message_id": 20055}, venue_id=5,
+        )
+
+        statements = [call.args for call in cur.execute.call_args_list]
+        self.assertIn((("UPDATE wuxiang_archive_policy SET next_request_at="
+                       "DATE_ADD(UTC_TIMESTAMP(),INTERVAL %s SECOND) WHERE id=1"), (26,)),
+                      statements)
+        self.assertEqual(statements[-1][1], ("delete_pending", "Telegram retry_after=25", 8, 20055))
+
+    def test_unknown_telegram_delete_outcome_requires_manual_review(self):
+        bot, cur, conn = Mock(), Mock(), Mock()
+        cur.rowcount = 1
+        bot.delete_message.side_effect = TimeoutError()
+
+        channel._delete_post(
+            bot, cur, conn, {"staff_id": 8, "message_id": 20055}, venue_id=5,
+        )
+
+        self.assertEqual(
+            cur.execute.call_args_list[-1].args[1],
+            ("delete_uncertain", "Delete outcome uncertain: TimeoutError", 8, 20055),
+        )
+
+    @patch.object(channel, "get_conn")
+    def test_pending_staff_deletion_runs_even_when_archive_publication_is_disabled(self, get_conn):
+        conn = get_conn.return_value
+        cur = conn.cursor.return_value.__enter__.return_value
+        cur.rowcount = 1
+        cur.fetchone.side_effect = [
+            {"acquired": 1},
+            {"enabled": 0, "ready": 1},
+            {"staff_id": 8, "message_id": 20055},
+        ]
+        bot = Mock()
+        bot.delete_message.return_value = True
+
+        self.assertTrue(channel.run_once(bot, "example_bot", venue_id=5))
+
+        bot.delete_message.assert_called_once_with(
+            STAFF_ARCHIVE_VENUES[5]["channel_id"], 20055,
+        )
+
     def test_wrong_edit_response_does_not_replace_navigation_id(self):
         cur, conn = Mock(), Mock()
         result = SimpleNamespace(message_id=500)
@@ -216,6 +301,7 @@ class DalangChannelTests(unittest.TestCase):
         cur = conn.cursor.return_value.__enter__.return_value
         cur.fetchone.side_effect = [
             {"acquired": 1}, {"enabled": 1, "ready": 1},
+            None,
             {"status": "sent", "message_id": 20045},
         ]
         cur.fetchall.return_value = [
@@ -238,6 +324,7 @@ class DalangChannelTests(unittest.TestCase):
         cur = conn.cursor.return_value.__enter__.return_value
         cur.fetchone.side_effect = [
             {"acquired": 1}, {"enabled": 1, "ready": 1},
+            None,
             {"status": "sent", "message_id": 20045},
         ]
         cur.fetchall.side_effect = [
@@ -252,7 +339,7 @@ class DalangChannelTests(unittest.TestCase):
     def test_interrupted_send_is_recovered_as_uncertain_even_when_disabled(self, get_conn):
         conn = get_conn.return_value
         cur = conn.cursor.return_value.__enter__.return_value
-        cur.fetchone.side_effect = [{"acquired": 1}, {"enabled": 0, "ready": 1}]
+        cur.fetchone.side_effect = [{"acquired": 1}, {"enabled": 0, "ready": 1}, None]
         channel.run_once(Mock(), "example_bot")
         queries = [call.args[0] for call in cur.execute.call_args_list]
         self.assertTrue(any("dalang_archive_posts SET status='uncertain'" in sql for sql in queries))
@@ -271,6 +358,7 @@ class DalangChannelTests(unittest.TestCase):
             cur.fetchone.side_effect = [
                 {"acquired": 1},
                 {"enabled": 0, "ready": 1},
+                None,
             ]
             channel.run_once(Mock(), "example_bot", venue_id)
             sql = [call.args[0] for call in cur.execute.call_args_list]

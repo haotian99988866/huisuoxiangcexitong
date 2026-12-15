@@ -336,7 +336,7 @@ export default function StaffGallery({ venue, admin = false, onSelect, search = 
   }
   const deleteArchive = async () => {
     if (busy || !detail || !window.confirm(
-      `确认删除工号 ${selected.code} 的档案 #${selected.id}？后台和客人端将隐藏该档案，说明会清除；频道消息和历史出勤保留。此操作不可撤销。`,
+      `确认删除工号 ${selected.code} 的档案 #${selected.id}？后台和客人端将立即隐藏，说明会清除；对应频道档案将排队删除，Telegram拒绝删除的消息需人工处理。历史出勤保留。此操作不可撤销。`,
     )) return
     setBusy(true)
     setDetailError('')
@@ -344,7 +344,7 @@ export default function StaffGallery({ venue, admin = false, onSelect, search = 
     try {
       await requestAdmin('admin_staff_delete', { staff_id: selected.id, confirmed: true })
       setSelected(null)
-      setNotice('档案已删除，后台和客人端均已隐藏，频道消息和历史出勤保留。')
+      setNotice('档案已删除，后台和客人端均已隐藏；对应频道档案已排队删除，结果异常需人工核查。')
       setAttempt(value => value + 1)
     } catch (failure) {
       console.error('[Staff deletion]', failure)

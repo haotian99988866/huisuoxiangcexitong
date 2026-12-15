@@ -293,6 +293,66 @@ def _send_post(bot, username, cur, conn, member, *, venue_id=4):
     return True
 
 
+def _delete_post(bot, cur, conn, row, *, venue_id=4):
+    posts_table = _table(venue_id, "posts")
+    policy_table = _table(venue_id, "policy")
+    cur.execute(
+        f"UPDATE {posts_table} SET status='deleting',error=NULL "
+        "WHERE staff_id=%s AND message_id=%s AND status='sent'",
+        (row["staff_id"], row["message_id"]),
+    )
+    if cur.rowcount != 1:
+        conn.rollback()
+        return False
+    cur.execute(
+        f"UPDATE {policy_table} SET next_request_at="
+        "DATE_ADD(UTC_TIMESTAMP(),INTERVAL %s SECOND) WHERE id=1",
+        (INTERVAL_SECONDS,),
+    )
+    conn.commit()
+    try:
+        result = bot.delete_message(_venue(venue_id)["channel_id"], row["message_id"])
+    except apihelper.ApiTelegramException as exc:
+        description = str(exc.description or "").lower()
+        if exc.error_code == 400 and "message to delete not found" in description:
+            status, error = "deleted", None
+        elif exc.error_code == 429:
+            retry = (exc.result_json.get("parameters") or {}).get("retry_after")
+            if type(retry) is int and retry > 0:
+                cur.execute(
+                    f"UPDATE {policy_table} SET next_request_at="
+                    "DATE_ADD(UTC_TIMESTAMP(),INTERVAL %s SECOND) WHERE id=1",
+                    (max(retry + 1, INTERVAL_SECONDS),),
+                )
+                status, error = "delete_pending", f"Telegram retry_after={retry}"
+            else:
+                status, error = "delete_failed", "Telegram rate limit omitted retry_after"
+        else:
+            status, error = "delete_failed", f"Telegram delete error {exc.error_code}"
+    except Exception as exc:
+        status, error = "delete_uncertain", f"Delete outcome uncertain: {type(exc).__name__}"
+    else:
+        if result is True:
+            status, error = "deleted", None
+        else:
+            status, error = "delete_uncertain", "Telegram returned a non-success result"
+
+    cur.execute(
+        f"UPDATE {posts_table} SET status=%s,error=%s WHERE staff_id=%s AND message_id=%s",
+        (status, error, row["staff_id"], row["message_id"]),
+    )
+    conn.commit()
+    if status in {"delete_failed", "delete_uncertain"}:
+        logger.error("%s channel archive deletion staff_id=%s message_id=%s: %s (%s)",
+                     _venue(venue_id)["venue_name"], row["staff_id"],
+                     row["message_id"], status, error)
+    else:
+        logger.info("%s channel archive deletion staff_id=%s message_id=%s: %s",
+                    _venue(venue_id)["venue_name"], row["staff_id"],
+                    row["message_id"], status)
+    return True
+
+
 def _send_page(bot, cur, conn, number, message_id, text, markup, *, venue_id=4):
     digest = _digest(text, markup)
     expected_urls = re.findall(r'href="([^"]+)"', text)
@@ -346,6 +406,8 @@ def run_once(bot, username, venue_id=4):
                 return
             cur.execute(f"UPDATE {posts_table} SET status='uncertain',"
                         "error='interrupted while sending' WHERE status='sending'")
+            cur.execute(f"UPDATE {posts_table} SET status='delete_uncertain',"
+                        "error='interrupted while deleting' WHERE status='deleting'")
             cur.execute(f"UPDATE {pages_table} SET status='uncertain',"
                         "error='interrupted while sending' WHERE status='sending'")
             cur.execute(f"UPDATE {pages_table} SET status='uncertain',"
@@ -356,7 +418,18 @@ def run_once(bot, username, venue_id=4):
                         f"FROM {policy_table} WHERE id=1")
             policy = cur.fetchone()
             conn.commit()
-            if not policy or not policy["enabled"] or not policy["ready"]:
+            if not policy or not policy["ready"]:
+                return
+            cur.execute(
+                f"SELECT p.staff_id,p.message_id FROM {posts_table} p "
+                "JOIN staff_members m ON m.id=p.staff_id "
+                "WHERE m.deleted_at IS NOT NULL AND p.status IN ('sent','delete_pending') "
+                "AND p.message_id IS NOT NULL ORDER BY m.deleted_at,p.staff_id LIMIT 1"
+            )
+            deletion = cur.fetchone()
+            if deletion:
+                return _delete_post(bot, cur, conn, deletion, venue_id=venue_id)
+            if not policy["enabled"]:
                 return
             cur.execute(f"SELECT * FROM {pages_table} WHERE page_number=1")
             anchor = cur.fetchone()
@@ -417,7 +490,15 @@ def _enabled(venue_id=4):
         with conn.cursor() as cur:
             cur.execute(f"SELECT enabled FROM {_table(venue_id, 'policy')} WHERE id=1")
             row = cur.fetchone()
-            return bool(row and row["enabled"])
+            if row and row["enabled"]:
+                return True
+            cur.execute(
+                f"SELECT EXISTS(SELECT 1 FROM {_table(venue_id, 'posts')} p "
+                "JOIN staff_members m ON m.id=p.staff_id "
+                "WHERE m.deleted_at IS NOT NULL AND p.status IN ('sent','delete_pending') "
+                "AND p.message_id IS NOT NULL) AS pending"
+            )
+            return bool(cur.fetchone()["pending"])
     finally:
         conn.close()
 
@@ -427,10 +508,39 @@ def verify_destination(bot, venue_id=4):
     config = _venue(venue_id)
     chat = bot.get_chat(config["channel_id"])
     membership = bot.get_chat_member(config["channel_id"], me.id)
-    if (chat.type != "channel" or chat.username != config["channel_name"]
-            or not getattr(membership, "can_post_messages", False) or not me.username):
+    if chat.type != "channel" or chat.username != config["channel_name"] or not me.username:
         raise RuntimeError(f"{config['venue_name']} channel identity or publishing permission mismatch")
+    if _policy_enabled(venue_id) and not getattr(membership, "can_post_messages", False):
+        raise RuntimeError(f"{config['venue_name']} channel publishing permission missing")
+    if _has_pending_deletions(venue_id) and not getattr(membership, "can_delete_messages", False):
+        raise RuntimeError(f"{config['venue_name']} channel delete permission missing")
     return me.username
+
+
+def _policy_enabled(venue_id=4):
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(f"SELECT enabled FROM {_table(venue_id, 'policy')} WHERE id=1")
+            row = cur.fetchone()
+            return bool(row and row["enabled"])
+    finally:
+        conn.close()
+
+
+def _has_pending_deletions(venue_id=4):
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                f"SELECT EXISTS(SELECT 1 FROM {_table(venue_id, 'posts')} p "
+                "JOIN staff_members m ON m.id=p.staff_id "
+                "WHERE m.deleted_at IS NOT NULL AND p.status IN ('sent','delete_pending') "
+                "AND p.message_id IS NOT NULL) AS pending"
+            )
+            return bool(cur.fetchone()["pending"])
+    finally:
+        conn.close()
 
 
 def _schedule_footer_after_update(bot, venue_id, requested):
