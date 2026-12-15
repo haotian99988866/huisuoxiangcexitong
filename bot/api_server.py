@@ -623,6 +623,7 @@ def webhook():
                   "admin_hotels", "admin_hotel_save", "admin_hotel_image",
                   "admin_venue_recommendations", "admin_venue_recommendation_image", "admin_venue_recommendation_save",
                   "admin_operations_health",
+                  "admin_venue_status", "admin_venue_status_save",
                   "admin_channel_publish_drafts", "admin_channel_publish_create",
                   "admin_channel_publish_upload", "admin_channel_publish_confirm", "admin_channel_publish_jobs",
                   "admin_channel_publish_save", "admin_channel_publish_remove", "admin_channel_publish_preview",
@@ -831,6 +832,18 @@ def webhook():
                 try:
                     return jsonify(staff_management_overview(data, user["id"]) if action == "admin_staff_management"
                                    else staff_management_save(data, user["id"]))
+                except RecordConflict as exc:
+                    return jsonify({"error": str(exc)}), 409
+            if action in {"admin_venue_status", "admin_venue_status_save"}:
+                from venue_status import overview as venue_status_overview, save as venue_status_save
+                from customer_records import RecordConflict
+                try:
+                    result = venue_status_overview(user["id"]) if action == "admin_venue_status" else (
+                        venue_status_save(data, user["id"])
+                    )
+                    response = jsonify(result)
+                    response.headers["Cache-Control"] = "private, no-store"
+                    return response
                 except RecordConflict as exc:
                     return jsonify({"error": str(exc)}), 409
             if action in {"admin_customers", "admin_customer_detail", "admin_customer_save", "admin_customer_create", "admin_customer_bind",
@@ -1353,6 +1366,9 @@ def webhook():
     conn = None
     cur = None
     try:
+        if action == "get_venues":
+            from venue_status import ensure_tables
+            ensure_tables()
         conn = get_db_connection()
         cur = conn.cursor()
 
@@ -1364,10 +1380,15 @@ def webhook():
                 SELECT v.id, v.name, v.address, v.phone, v.business_hours,
                        v.map_url, v.cover_image, v.search_tags,
                        v.technician_codes, v.status,
+                       CASE WHEN v.id BETWEEN 1 AND 6
+                            THEN COALESCE(operational.status, 'unknown')
+                            ELSE NULL END AS operational_status,
                        activity.message_date AS last_channel_message_at
                 FROM venues v
                 LEFT JOIN venue_channel_activity activity
                     ON activity.venue_id = v.id
+                LEFT JOIN venue_operational_status operational
+                    ON operational.venue_id = v.id
                 WHERE v.status = 'active' AND v.id <> 10
                 ORDER BY v.id
                 """

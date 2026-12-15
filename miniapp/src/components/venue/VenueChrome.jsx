@@ -36,6 +36,7 @@ export default function VenueChrome({
   setShowStaffArchive,
   setSelectedTechnicianCode,
   hasStaffArchive,
+  venuePaused,
   attendanceViewLabel,
   isDeliveryDayShift,
   dutyLabel,
@@ -171,7 +172,7 @@ export default function VenueChrome({
               </div>}
             </div>}
             {hasStaffArchive && <nav className="mingxi-personnel-tabs" aria-label="人员浏览">
-              {[[false, attendanceViewLabel], [true, '技师档案']].map(([archive, label]) =>
+              {(venuePaused ? [[true, '技师档案']] : [[false, attendanceViewLabel], [true, '技师档案']]).map(([archive, label]) =>
                 <button key={label} type="button" aria-pressed={showStaffArchive === archive}
                   aria-controls="venue-personnel-content"
                   onClick={() => { setShowStaffArchive(archive); setSelectedTechnicianCode('') }}>{label}</button>)}
@@ -198,7 +199,7 @@ export default function VenueChrome({
               <span aria-hidden="true">✓</span>
               {String(selectedVenue?.id) === '3' ? (
                 <>
-                  包房 <strong style={{ fontSize: '15px' }}>{(selectedVenue.ktv_videos || []).length}</strong> 间
+                  {venuePaused ? '暂停营业' : <>包房 <strong style={{ fontSize: '15px' }}>{(selectedVenue.ktv_videos || []).length}</strong> 间</>}
                 </>
               ) : isDeliveryDayShift ? (
                 <>白班请单独联系</>

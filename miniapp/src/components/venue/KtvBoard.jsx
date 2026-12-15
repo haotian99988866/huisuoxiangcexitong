@@ -19,6 +19,7 @@ import './KtvBoard.css'
 
 export default function KtvBoard({
   selectedVenue,
+  venuePaused = false,
   ktvVideo,
   setKtvVideo,
   closeKtvVideo,
@@ -107,7 +108,9 @@ export default function KtvBoard({
             onClick={event => event.stopPropagation()}
             className="ktv-player-actions"
           >
-            <CopyBooking key={ktvVideo.id} url={ktvBookingUrl(ktvVideo)} compact label="咨询此包房" />
+            {venuePaused
+              ? <ContactButton title="名玺水汇KTV暂停营业期间的营业恢复时间" contactOnly label="联系咨询恢复时间" />
+              : <CopyBooking key={ktvVideo.id} url={ktvBookingUrl(ktvVideo)} compact label="咨询此包房" />}
           </div>
         </div>
       )}
@@ -126,7 +129,13 @@ export default function KtvBoard({
         </div>
       )}
       <div className="ktv-consult">
-        <ContactButton title="名玺水汇KTV包房、消费价格及预订详情" contactOnly label="咨询价格 / 预订" />
+        <ContactButton
+          title={venuePaused
+            ? '名玺水汇KTV暂停营业期间的恢复时间'
+            : '名玺水汇KTV包房、消费价格及预订详情'}
+          contactOnly
+          label={venuePaused ? '联系咨询恢复时间' : '咨询价格 / 预订'}
+        />
       </div>
     </div>
   )

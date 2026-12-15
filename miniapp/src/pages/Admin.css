@@ -74,6 +74,19 @@
 .admin-console .admin-refresh { color: var(--ink-muted); }
 .admin-card { box-shadow: 0 4px 18px #20273404; }
 .admin-card > .admin-header h2 { margin: 0; }
+.venue-status-admin { margin-top: 12px; }
+.venue-status-admin > .admin-header h2 { margin: 0; }
+.venue-status-list { display: grid; gap: 8px; }
+.venue-status-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px; border: 1px solid var(--ink-line); border-radius: 14px; background: var(--ink-reading); }
+.venue-status-item > div { display: grid; grid-template-columns: minmax(0, auto) auto; align-items: center; gap: 5px 8px; min-width: 0; }
+.venue-status-item strong { min-width: 0; overflow-wrap: anywhere; }
+.venue-status-item small { grid-column: 1 / -1; color: var(--ink-muted); font-size: 11px; }
+.venue-status-badge { padding: 3px 7px; border-radius: 6px; background: #edf7f3; color: #28746f; font-size: 11px; white-space: nowrap; }
+.venue-status-badge.is-paused { background: #fff1f1; color: #a93636; }
+.venue-status-badge.is-unknown { background: #f0f1f3; color: var(--ink-muted); }
+.venue-status-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; flex-shrink: 0; }
+.venue-status-admin .admin-confirm { display: grid; gap: 5px; }
+.venue-status-admin .admin-actions { justify-content: flex-end; }
 .admin-console .crm-customer-item { border-color: var(--ink-line); border-radius: 14px; padding: 16px; }
 @media (max-width:480px) {
   .admin-console { padding: 12px 14px 32px; }

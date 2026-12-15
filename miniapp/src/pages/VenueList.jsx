@@ -5,6 +5,7 @@ import ModuleIcon from '../components/ModuleIcon'
 import StaffGallery from '../components/StaffGallery'
 import VenueRecommendations from '../components/VenueRecommendations'
 import DeliveryArchive from '../components/DeliveryArchive'
+import ContactButton from '../components/media/ContactButton'
 import VenueChrome from '../components/venue/VenueChrome'
 import KtvBoard from '../components/venue/KtvBoard'
 import TechnicianBoard from '../components/venue/TechnicianBoard'
@@ -164,6 +165,8 @@ export default function VenueList() {
     ? deliveryCategories.find(venue => deliveryCategoryKey(venue) === deliveryCategoryId)
       || deliveryCategories[0]
     : baseVenue
+  const venuePaused = [1, 2, 3, 4, 5, 6].includes(Number(selectedVenue?.id))
+    && selectedVenue?.operational_status === 'paused'
 
   const onDutyCount = deliveryCategories.length > 0
     ? deliveryCategories.reduce((sum, venue) => sum + (venue.delivery_posts || []).length, 0)
@@ -177,11 +180,12 @@ export default function VenueList() {
   const currentShift = selectedVenue?.current_shift || null
   const isDelivery = DELIVERY_VENUE_IDS.has(selectedVenue?.id)
   const hasStaffArchive = STAFF_ARCHIVE_VENUE_IDS.includes(selectedVenue?.id) || isDelivery
+  const showStaffArchiveView = showStaffArchive || (venuePaused && hasStaffArchive)
   const attendanceViewLabel = isDelivery ? '晚班出勤' : currentShift === '晚班' ? '今晚出勤' : '今日出勤'
   useEffect(() => {
-    setShowStaffArchive(Boolean(deepAlbum))
+    setShowStaffArchive(Boolean(deepAlbum || (venuePaused && hasStaffArchive)))
     setSelectedTechnicianCode('')
-  }, [selectedVenue?.id, selectedVenue?.categoryKey, deepAlbum])
+  }, [selectedVenue?.id, selectedVenue?.categoryKey, deepAlbum, venuePaused, hasStaffArchive])
   const isDeliveryDayShift = deliveryCategories.length > 0 && currentShift === '白班'
   // 会所统一样式不展示推荐轮播，先露出名单
   const showRecommendations = isPhotoFirst && !isClubStyle
@@ -337,17 +341,38 @@ export default function VenueList() {
         setDeliveryCategoryId={setDeliveryCategoryId}
         selectedVenue={selectedVenue}
         isPhotoFirst={isPhotoFirst}
-        showStaffArchive={showStaffArchive}
+        showStaffArchive={showStaffArchiveView}
         setShowStaffArchive={value => {
           setShowStaffArchive(value)
         }}
         setSelectedTechnicianCode={setSelectedTechnicianCode}
         hasStaffArchive={hasStaffArchive}
+        venuePaused={venuePaused}
         attendanceViewLabel={attendanceViewLabel}
         isDeliveryDayShift={isDeliveryDayShift}
         dutyLabel={dutyLabel}
         onDutyCount={onDutyCount}
       />
+      {venuePaused && selectedVenue && <section role="status" style={{
+        display: 'grid',
+        gap: '8px',
+        margin: '0 0 14px',
+        padding: '14px',
+        border: '1px solid #dfb9a7',
+        borderRadius: '14px',
+        background: '#fff5ee',
+        color: '#713d2d',
+        fontSize: '13px',
+        lineHeight: 1.65,
+      }}>
+        <strong>{selectedVenue.name}目前暂停营业</strong>
+        <span>暂停期间不展示过期出勤，不接受预约或新订阅；技师档案仍可查看。如需了解恢复时间，请联系咨询。</span>
+        <ContactButton
+          title={`我想咨询${selectedVenue.name}暂停营业期间的恢复时间`}
+          contactOnly
+          label="联系咨询恢复时间"
+        />
+      </section>}
 
       {loading ? (
         <PhotoSkeleton count={4} label="正在读取会所…" />
@@ -370,25 +395,26 @@ export default function VenueList() {
           {isPhotoFirst
             ? isDelivery
               ? <DeliveryArchive
-                key={`${deliveryCategoryKey(selectedVenue)}-${showStaffArchive}`}
+                key={`${deliveryCategoryKey(selectedVenue)}-${showStaffArchiveView}`}
                 venue={selectedVenue}
                 photoFirst
-                attendanceOnly={!showStaffArchive}
+                attendanceOnly={!showStaffArchiveView}
                 onBrowseAlbum={() => setShowStaffArchive(true)}
                 openPersonId={deepPersonId}
               />
               : <StaffGallery
-                key={`${selectedVenue.id}-${showStaffArchive}-${deepStaffId || ''}`}
+                key={`${selectedVenue.id}-${showStaffArchiveView}-${deepStaffId || ''}`}
                 venue={selectedVenue}
                 photoFirst
-                attendanceOnly={!showStaffArchive}
+                attendanceOnly={!showStaffArchiveView}
+                venuePaused={venuePaused}
                 onBrowseAlbum={() => setShowStaffArchive(true)}
                 openStaffId={deepStaffId}
               />
-            : hasStaffArchive && showStaffArchive
+            : hasStaffArchive && showStaffArchiveView
             ? isDelivery
               ? <DeliveryArchive key={deliveryCategoryKey(selectedVenue)} venue={selectedVenue} openPersonId={deepPersonId} />
-              : <StaffGallery key={selectedVenue.id} venue={selectedVenue} openStaffId={deepStaffId} />
+              : <StaffGallery key={selectedVenue.id} venue={selectedVenue} venuePaused={venuePaused} openStaffId={deepStaffId} />
             : <>
           {isDeliveryDayShift || Array.isArray(selectedVenue.delivery_posts) ? (
             <DeliveryBoard
@@ -404,6 +430,7 @@ export default function VenueList() {
           ) : String(selectedVenue.id) === '3' ? (
             <KtvBoard
               selectedVenue={selectedVenue}
+              venuePaused={venuePaused}
               ktvVideo={ktvVideo}
               setKtvVideo={setKtvVideo}
               closeKtvVideo={closeKtvVideo}

@@ -111,7 +111,7 @@ function moveMenuFocus(event, setOpen, menuSelector) {
   })
 }
 
-export default function StaffGallery({ venue, admin = false, onSelect, search = '', selectedId = null, allowSkip = false, photoFirst = false, attendanceOnly = false, onBrowseAlbum, openStaffId = null }) {
+export default function StaffGallery({ venue, admin = false, onSelect, search = '', selectedId = null, allowSkip = false, photoFirst = false, attendanceOnly = false, venuePaused = false, onBrowseAlbum, openStaffId = null }) {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
@@ -129,10 +129,11 @@ export default function StaffGallery({ venue, admin = false, onSelect, search = 
   const [subscriptionDuration, setSubscriptionDuration] = useState('30d')
   const touchStart = useRef(null)
   // 订阅只改本地状态，勿触发整表重拉，避免屏幕一闪
-  const subscription = useCustomerSubscriptions(venue.id, null, { enabled: !admin })
+  const subscription = useCustomerSubscriptions(venue.id, null, { enabled: !admin && !venuePaused })
   const customerDuty = selected ? subscription.states?.[selected.id] : null
   const clubStyle = CLUB_STYLE_VENUE_IDS.includes(Number(venue.id))
   const dutyLabel = member => {
+    if (venuePaused) return ''
     const state = !admin && subscription.states?.[member.id]
     return state ? state.published_at ? `${state.shift}出勤` : '本班未发布出勤'
       : member.attendance_overlay || member.duty_label || '出勤记录待确认'
@@ -371,7 +372,7 @@ export default function StaffGallery({ venue, admin = false, onSelect, search = 
       <h2>人员档案</h2>
       <button type="button" disabled={busy} onClick={() => setAttempt(value => value + 1)}>刷新</button>
     </div>}
-    {!admin && photoFirst && clubStyle && !attendanceOnly && document.getElementById('venue-subscriptions-slot') && (
+    {!admin && !venuePaused && photoFirst && clubStyle && !attendanceOnly && document.getElementById('venue-subscriptions-slot') && (
       createPortal(
         <SubscribedManager
           members={data?.members}
@@ -403,11 +404,13 @@ export default function StaffGallery({ venue, admin = false, onSelect, search = 
       />
     )}
     {data && <>
-      {!photoFirst && <p className="staff-meta">{`全部人员 · ${data.total}位 · ${data.shift}`}</p>}
-      {!admin && ((clubStyle && photoFirst && !attendanceOnly) || !photoFirst) && <>
+      {!photoFirst && <p className="staff-meta">{venuePaused
+        ? `人员档案 · ${data.total}位`
+        : `全部人员 · ${data.total}位 · ${data.shift}`}</p>}
+      {!admin && !venuePaused && ((clubStyle && photoFirst && !attendanceOnly) || !photoFirst) && <>
         {!selected && <SubscriptionFeedback subscription={subscription} />}
       </>}
-      {!data.roster_available && !attendanceCodes.size && visibleMembers.length > 0 && <p className="staff-meta">{attendanceOnly
+      {!venuePaused && !data.roster_available && !attendanceCodes.size && visibleMembers.length > 0 && <p className="staff-meta">{attendanceOnly
         ? (rosterDutyOnly
           ? '本班出勤初稿尚未同步。'
           : ((data.pending_photo_count || 0) > 0
@@ -445,7 +448,7 @@ export default function StaffGallery({ venue, admin = false, onSelect, search = 
         {visibleMembers.slice(0, visibleCount).map(member => {
           const cover = memberCover(member, venue, rosterDutyOnly, attendanceOnly)
           const board = clubStyle && photoFirst ? memberGroup(member) : null
-          const overlay = cardOverlayLabel({
+          const overlay = venuePaused ? null : cardOverlayLabel({
             attendanceOnly,
             dutyPhoto: cover.kind === 'duty',
             dutyText: rosterDutyOnly && attendanceOnly ? null : dutyLabel(member),
@@ -482,7 +485,7 @@ export default function StaffGallery({ venue, admin = false, onSelect, search = 
               </>}
             </div>
           </button>
-          {!admin && (!photoFirst || (clubStyle && !attendanceOnly)) && (
+          {!admin && !venuePaused && (!photoFirst || (clubStyle && !attendanceOnly)) && (
             <SubscriptionControl
               compact={clubStyle && photoFirst}
               id={member.id}
@@ -529,15 +532,17 @@ export default function StaffGallery({ venue, admin = false, onSelect, search = 
         <button type="button" disabled={busy || !changed || description.length > 2000}
           onClick={saveDescription}>{busy ? '处理中…' : '确认并提交'}</button>
       </div> : <div className={`staff-customer-actions${clubStyle && photoFirst ? ' mingxi-detail-actions' : ''}`}>
-        {!(clubStyle && photoFirst && attendanceOnly) && <SubscriptionFeedback subscription={subscription} />}
+        {!venuePaused && !(clubStyle && photoFirst && attendanceOnly) && <SubscriptionFeedback subscription={subscription} />}
         <div className="staff-customer-buttons">
-          {(!ordinaryMassage || customerDuty?.published_at || (!customerDuty && selected.duty_label)) &&
+          {(venuePaused || !ordinaryMassage || customerDuty?.published_at || (!customerDuty && selected.duty_label)) &&
             <CopyBooking
               compact={clubStyle && photoFirst}
               label={clubStyle && photoFirst ? `联系${contactName()}` : null}
               key={`${selected.id}-${photo?.id || ''}`}
               url={bookingUrl({
-              title: `你好，我想咨询${venue.name} · 工号${selected.code}`,
+              title: venuePaused
+                ? `你好，我想咨询${venue.name}暂停营业期间的恢复时间 · 工号${selected.code}`
+                : `你好，我想咨询${venue.name} · 工号${selected.code}`,
               details: [
                 selectedBoard && `${groupLabel}：${selectedBoard}`,
                 ordinaryMassage && '仅咨询正规按摩服务',
@@ -623,14 +628,14 @@ export default function StaffGallery({ venue, admin = false, onSelect, search = 
           <p key={`${option.board}-${option.minutes}`}>{option.board} · {option.minutes}分钟 · {option.label} ${money(option.price_usd)}</p>)}</div>
         : <p>{selected.price_usd === null || selected.price_usd === undefined
           ? '价格待确认' : `$${money(selected.price_usd)} 起 · ${selected.price_detail}`}</p>}
-      {!photoFirst && selected.last_duty_at && <p className="staff-meta">最近出勤发布：{selected.last_duty_at}</p>}
-      {!photoFirst && !selected.duty_label && <p className="staff-meta">天数按最近出勤发布记录计算，未发布不代表实际休息或离职。</p>}
+      {!venuePaused && !photoFirst && selected.last_duty_at && <p className="staff-meta">最近出勤发布：{selected.last_duty_at}</p>}
+      {!venuePaused && !photoFirst && !selected.duty_label && <p className="staff-meta">天数按最近出勤发布记录计算，未发布不代表实际休息或离职。</p>}
       {!photoFirst && <p className="staff-meta">档案编号 {selected.id} · 未确认当班出勤不代表休息或离职</p>}
       {photoFirst
         ? <p className="staff-meta">发布不代表实时在岗，实际请联系核实。</p>
-        : selected.duty_source === 'photo' && <p className="staff-meta">出勤标签依据会所本班次发布的出勤照片，实际在岗请联系核实。</p>}
+        : !venuePaused && selected.duty_source === 'photo' && <p className="staff-meta">出勤标签依据会所本班次发布的出勤照片，实际在岗请联系核实。</p>}
       </> : !admin ? <>
-        <p className="staff-detail-duty">{attendanceOnly ? `${shiftName}出勤` : dutyLabel(selected)}</p>
+        {!venuePaused && <p className="staff-detail-duty">{attendanceOnly ? `${shiftName}出勤` : dutyLabel(selected)}</p>}
         <p className="staff-meta">发布不代表实时在岗，实际请联系核实。</p>
         <div className="mingxi-detail-prices" aria-label={selected.price_options?.length ? '牌价' : '价格'}>
           {selected.price_options?.length
@@ -643,7 +648,7 @@ export default function StaffGallery({ venue, admin = false, onSelect, search = 
         </div>
       </> : null}
       </div>
-      {!admin && !(clubStyle && photoFirst && attendanceOnly) && (
+      {!admin && !venuePaused && !(clubStyle && photoFirst && attendanceOnly) && (
         <SubscriptionDetails
           id={selected.id}
           code={selected.code}

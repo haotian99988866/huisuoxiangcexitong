@@ -18,6 +18,7 @@ class MassagePhotoAttendanceApiTests(unittest.TestCase):
             "search_tags": "",
             "technician_codes": "001,002",
             "status": "active",
+            "operational_status": "paused",
             "last_channel_message_at": None,
         }
         attendance = {
@@ -51,7 +52,7 @@ class MassagePhotoAttendanceApiTests(unittest.TestCase):
 
         with patch.object(api_server, "get_db_connection", return_value=conn), patch(
             "price_catalog.read_catalog", return_value=({}, None)
-        ):
+        ), patch("venue_status.ensure_tables"):
             response = api_server.app.test_client().post(
                 "/webhook", json={"action": "get_venues"}
             )
@@ -60,6 +61,7 @@ class MassagePhotoAttendanceApiTests(unittest.TestCase):
         result = response.json["venues"][0]
         self.assertEqual(result["technician_list"], ["001", "002", "003"])
         self.assertEqual(result["on_duty_count"], 3)
+        self.assertEqual(result["operational_status"], "paused")
         self.assertEqual(
             result["technician_photo_links"]["003"],
             ["https://t.me/c/123/1002"],
