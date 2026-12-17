@@ -139,6 +139,51 @@ class CheckAlertWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row["status"], "indexed")
         self.assertEqual(row["result_ids"], "[25]")
 
+    async def test_publishes_map_before_notice_and_replies_text_to_map(self):
+        store = ServiceStore(":memory:")
+        self.addCleanup(store.close)
+        ingest.prepare_maps(store)
+        ingest.prepare_navigation(store)
+        store.enqueue(ingest.SOURCE_ID, ingest.QUEUE, [10], check_alerts.START_AT.timestamp())
+        job = store.pending(ingest.SOURCE_ID, ingest.QUEUE)
+        body = "西港查车\nhttps://maps.google.com/maps?q=10.6,103.5"
+        message = SimpleNamespace(id=10, noforwards=False, date=check_alerts.START_AT,
+                                  grouped_id=None, message=body, entities=[], media=None, reply_to=None)
+        reader = SimpleNamespace(
+            get_entity=AsyncMock(return_value=SimpleNamespace(id=ingest.SOURCE_ID, noforwards=False)),
+            get_messages=AsyncMock(return_value=[message]),
+        )
+        sent_order = []
+
+        async def send_map(*args, **kwargs):
+            sent_order.append(("map", args, kwargs))
+            return SimpleNamespace(id=30)
+
+        async def send_text(*args, **kwargs):
+            sent_order.append(("text", args, kwargs))
+            return SimpleNamespace(id=31)
+
+        bot = SimpleNamespace(send_file=send_map, send_message=send_text)
+
+        async def request(operation):
+            return await operation()
+
+        store.request = request
+        with patch.object(check_alerts, "save"), patch.object(check_alerts, "enable"):
+            await ingest.publish(reader, bot, SimpleNamespace(id=ingest.SOURCE_ID),
+                                 SimpleNamespace(id=ingest.TARGET_ID), store, job)
+
+        self.assertEqual([item[0] for item in sent_order], ["map", "text"])
+        self.assertIsInstance(sent_order[0][1][1], types.InputMediaGeoPoint)
+        self.assertNotIn("reply_to", sent_order[0][2])
+        self.assertEqual(sent_order[1][2]["reply_to"], 30)
+        self.assertEqual(store.connection.execute(
+            "SELECT status,result_id,reply_id FROM check_alert_maps").fetchone()[:],
+            ("sent", 30, 0))
+        row = store.connection.execute("SELECT status,result_ids FROM jobs").fetchone()
+        self.assertEqual(row["status"], "indexed")
+        self.assertEqual(row["result_ids"], "[30, 31]")
+
     async def test_album_posts_text_with_buttons_separately(self):
         store = ServiceStore(":memory:")
         self.addCleanup(store.close)
@@ -268,6 +313,7 @@ class CheckAlertWorkerTests(unittest.IsolatedAsyncioTestCase):
     async def test_ambiguous_send_stays_disabled_and_is_not_resent_on_recovery(self):
         store = ServiceStore(":memory:")
         self.addCleanup(store.close)
+        ingest.prepare_maps(store)
         store.enqueue(ingest.SOURCE_ID, ingest.QUEUE, [10], check_alerts.START_AT.timestamp())
         job = store.pending(ingest.SOURCE_ID, ingest.QUEUE)
         message = SimpleNamespace(id=10, noforwards=False, date=check_alerts.START_AT,
@@ -311,6 +357,32 @@ class CheckAlertWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(store.connection.execute("SELECT status,result_id FROM check_alert_maps").fetchone()[:],
                          ("sent", 30))
         self.assertEqual(store.connection.execute("SELECT COUNT(*) FROM check_alert_maps").fetchone()[0], 1)
+
+    async def test_recovery_stops_unsent_map_first_cards_after_partial_publish(self):
+        store = ServiceStore(":memory:")
+        self.addCleanup(store.close)
+        ingest.prepare_maps(store)
+        store.enqueue(ingest.SOURCE_ID, ingest.QUEUE, [10], check_alerts.START_AT.timestamp())
+        job = store.pending(ingest.SOURCE_ID, ingest.QUEUE)
+        store.update(job, "sending", result_ids=[30])
+        ingest.enqueue_maps(
+            store, job,
+            "https://maps.google.com/maps?q=10.6,103.5\n"
+            "https://maps.google.com/maps?q=10.7,103.6",
+            [], before_notice=True,
+        )
+        with store.connection:
+            store.connection.execute(
+                "UPDATE check_alert_maps SET status='sending' WHERE rowid=("
+                "SELECT MIN(rowid) FROM check_alert_maps)",
+            )
+
+        store.recover()
+        ingest.prepare_maps(store)
+        statuses = [row[0] for row in store.connection.execute(
+            "SELECT status FROM check_alert_maps ORDER BY rowid",
+        ).fetchall()]
+        self.assertEqual(statuses, ["uncertain", "uncertain"])
 
     async def test_map_uncertain_send_is_not_resent(self):
         store = ServiceStore(":memory:")

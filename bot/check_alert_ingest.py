@@ -24,6 +24,7 @@ QUEUE = "check_alerts"
 INTERVAL = 5
 SCAN_LIMIT = 50
 BUTTON_EDIT_INTERVAL = 60
+MAP_FIRST_REPLY_ID = 0
 
 
 def navigation_buttons():
@@ -151,16 +152,27 @@ def prepare_maps(store):
         store.connection.execute(
             "UPDATE check_alert_maps SET status='uncertain',error='Interrupted during map send; inspect target manually'"
             " WHERE status='sending'")
+        store.connection.execute(
+            "UPDATE check_alert_maps SET status='uncertain',"
+            "error='Interrupted after map-first send; inspect target manually' "
+            "WHERE reply_id=? AND status='queued' AND job_key IN "
+            "(SELECT job_key FROM jobs WHERE target=? AND status='uncertain')",
+            (MAP_FIRST_REPLY_ID, QUEUE),
+        )
 
 
-def enqueue_maps(store, job, body, result_ids):
-    if not result_ids:
+def enqueue_maps(store, job, body, result_ids, *, before_notice=False):
+    if not result_ids and not before_notice:
         raise ValueError("Published notice has no target message ID")
-    coordinates = {point for url in extract_map_urls(body) if (point := map_coordinates(url)) is not None}
+    coordinates = sorted({
+        point for url in extract_map_urls(body)
+        if (point := map_coordinates(url)) is not None
+    })
+    reply_id = result_ids[0] if result_ids else MAP_FIRST_REPLY_ID
     with store.connection:
         store.connection.executemany(
             "INSERT OR IGNORE INTO check_alert_maps(job_key,latitude,longitude,reply_id) VALUES(?,?,?,?)",
-            ((job["job_key"], lat, lon, result_ids[0]) for lat, lon in coordinates))
+            ((job["job_key"], lat, lon, reply_id) for lat, lon in coordinates))
         store.connection.execute(
             "INSERT OR IGNORE INTO check_alert_map_scans(job_key) VALUES(?)", (job["job_key"],))
 
@@ -183,7 +195,11 @@ async def publish_map(bot, target, store, job):
             " WHERE job_key=? AND latitude=? AND longitude=?", key)
     point = types.InputMediaGeoPoint(types.InputGeoPoint(lat=job["latitude"], long=job["longitude"]))
     try:
-        sent = await store.request(lambda: bot.send_file(target, point, reply_to=job["reply_id"]))
+        send_options = (
+            {"reply_to": job["reply_id"]}
+            if job["reply_id"] != MAP_FIRST_REPLY_ID else {}
+        )
+        sent = await store.request(lambda: bot.send_file(target, point, **send_options))
     except errors.FloodWaitError:
         with store.connection:
             store.connection.execute(
@@ -200,7 +216,19 @@ async def publish_map(bot, target, store, job):
         store.connection.execute(
             "UPDATE check_alert_maps SET status='sent',result_id=?,error=NULL"
             " WHERE job_key=? AND latitude=? AND longitude=?", (sent.id, *key))
-    logger.info("Published map for check notice job=%s target_message=%s", job["job_key"], job["reply_id"])
+    logger.info("Published map for check notice job=%s reply_to=%s", job["job_key"],
+                job["reply_id"] or None)
+    return sent.id
+
+
+def mark_queued_map_first_uncertain(store, job):
+    with store.connection:
+        store.connection.execute(
+            "UPDATE check_alert_maps SET status='uncertain',"
+            "error='Notice send is uncertain; inspect target manually' "
+            "WHERE job_key=? AND reply_id=? AND status='queued'",
+            (job["job_key"], MAP_FIRST_REPLY_ID),
+        )
 
 
 async def scan(reader, source, store, historical):
@@ -302,21 +330,42 @@ async def publish(reader, bot, source, target, store, job):
     separate_text = len(paths) > 1 or len(display.encode("utf-16-le")) // 2 > 1024
     store.update(job, "sending")
     result_ids = []
+    enqueue_maps(store, job, body, result_ids, before_notice=True)
+    map_rows = store.connection.execute(
+        "SELECT * FROM check_alert_maps WHERE job_key=? AND reply_id=? ORDER BY rowid",
+        (job["job_key"], MAP_FIRST_REPLY_ID),
+    ).fetchall()
+    for map_job in map_rows:
+        if map_job["status"] == "queued":
+            map_id = await publish_map(bot, target, store, map_job)
+        elif map_job["status"] == "sent":
+            map_id = map_job["result_id"]
+        else:
+            raise ValueError("Map send is uncertain; inspect target before retrying")
+        if not map_id:
+            raise ValueError("Map send completed without a Telegram message ID")
+        result_ids.append(map_id)
+        store.update(job, "sending", result_ids=result_ids)
+    text_reply_id = result_ids[-1] if result_ids else None
     if paths:
         captions = [display if not separate_text and index == 0 else "" for index in range(len(paths))]
         options = {"buttons": navigation_buttons()} if len(paths) == 1 and not separate_text else {}
+        if text_reply_id:
+            options["reply_to"] = text_reply_id
         sent = await store.request(lambda: bot.send_file(
             target, paths if len(paths) > 1 else paths[0],
             caption=captions if len(paths) > 1 else captions[0], parse_mode=None, **options))
         sent = sent if isinstance(sent, list) else [sent]
         result_ids.extend(message.id for message in sent)
         store.update(job, "sending", result_ids=result_ids)
+        if len(paths) == 1:
+            text_reply_id = sent[0].id
     if not paths or separate_text:
         parts = split_telegram_text(display)
         for index, part in enumerate(parts):
             sent = await store.request(lambda: bot.send_message(
                 target, part, parse_mode=None, link_preview=False,
-                reply_to=result_ids[0] if paths and len(paths) == 1 else None,
+                reply_to=text_reply_id,
                 buttons=navigation_buttons() if index == len(parts) - 1 else None))
             result_ids.append(sent.id)
             store.update(job, "sending", result_ids=result_ids)
@@ -381,6 +430,8 @@ async def worker(reader, bot, directory):
                             partial = json.loads(row["result_ids"] or "[]")
                             store.update(job, "uncertain" if partial else "queued", result_ids=partial or None,
                                          error="Flood wait after partial send" if partial else "Flood wait")
+                            if partial:
+                                mark_queued_map_first_uncertain(store, job)
                             raise
                         except (errors.RPCError, OSError, ValueError, pymysql.MySQLError) as error:
                             row = store.connection.execute(
@@ -390,9 +441,12 @@ async def worker(reader, bot, directory):
                             if row["status"] != "sent":
                                 store.update(job, status, result_ids=json.loads(row["result_ids"] or "[]") or None,
                                              error=str(error))
+                                if status == "uncertain":
+                                    mark_queued_map_first_uncertain(store, job)
                             raise
                     map_job = store.connection.execute(
-                        "SELECT * FROM check_alert_maps WHERE status='queued' ORDER BY rowid LIMIT 1").fetchone()
+                        "SELECT * FROM check_alert_maps WHERE status='queued' AND reply_id>?"
+                        " ORDER BY rowid LIMIT 1", (MAP_FIRST_REPLY_ID,)).fetchone()
                     if map_job:
                         await publish_map(bot, target, store, map_job)
                     queue_navigation(store, source.id)
