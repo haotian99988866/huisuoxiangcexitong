@@ -296,6 +296,14 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
         await reconcile_messages(self.user, self.source, self.target, self.store, 20)
         self.assertEqual(self.store.connection.execute("SELECT COUNT(*) FROM jobs").fetchone()[0], 3)
 
+    async def test_reconciliation_passes_missed_messages_to_giveaway_alerts(self):
+        message = self.historical(21)
+        self.history([message])
+        alerts = MagicMock()
+        await reconcile_messages(self.user, self.source, self.target, self.store, 20,
+                                 giveaway_alerts=alerts)
+        alerts.enqueue.assert_called_once_with(self.source.id, [message])
+
     async def test_reconciliation_waits_for_album_to_settle(self):
         self.store.progress(1, "2", 20)
         self.history([self.historical(21, 500), self.historical(22, 500, recent=True)])

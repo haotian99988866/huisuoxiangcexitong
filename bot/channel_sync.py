@@ -228,7 +228,7 @@ async def complete_album(user, source, messages):
     return album
 
 
-async def reconcile_messages(user, source, target, store, boundary, *, resumed_at=None):
+async def reconcile_messages(user, source, target, store, boundary, *, resumed_at=None, giveaway_alerts=None):
     progress = store.progress(source.id, str(target.id), boundary)
     messages = [message async for message in user.iter_messages(
         source, min_id=progress["scanned_id"], reverse=True, limit=201,
@@ -249,6 +249,8 @@ async def reconcile_messages(user, source, target, store, boundary, *, resumed_a
         complete = await complete_album(user, source, group)
         if (now - complete[-1].date).total_seconds() < 10:
             break
+        if giveaway_alerts:
+            giveaway_alerts.enqueue(source.id, complete)
         try:
             enqueue_new_messages(store, source.id, target.id, boundary, complete, resumed_at=resumed_at)
         except OverlappingSyncJob as error:
@@ -259,13 +261,14 @@ async def reconcile_messages(user, source, target, store, boundary, *, resumed_a
     return len(messages)
 
 
-async def reconciliation_worker(user, source, target, store, boundary, *, resumed_at=None):
+async def reconciliation_worker(user, source, target, store, boundary, *, resumed_at=None, giveaway_alerts=None):
     while True:
         record_worker_heartbeat(store.connection, "channel_reconciliation")
         record_worker_heartbeat(store.connection, f"news_source_{source.id}")
         delay = 30
         try:
-            count = await reconcile_messages(user, source, target, store, boundary, resumed_at=resumed_at)
+            count = await reconcile_messages(user, source, target, store, boundary, resumed_at=resumed_at,
+                                             giveaway_alerts=giveaway_alerts)
             if count == 201:
                 delay = 1
         except errors.FloodWaitError as error:
@@ -571,6 +574,7 @@ async def run(mode, directory, news_only=False):
         raise ValueError("TELEGRAM_BOT_TOKEN is missing from bot .env.")
     bot = TelegramClient(str(directory / "publisher"), api_id, api_hash)
     store = JobStore(directory / "jobs.sqlite3")
+    giveaway_alerts = None
     try:
         await user.connect()
         if not await user.is_user_authorized():
@@ -589,6 +593,12 @@ async def run(mode, directory, news_only=False):
             raise ValueError("Bot requires target-channel post_messages permission.")
         sources, boundaries = await prepare_news_sources(user, target, store)
         store.recover()
+        from giveaway_alerts import GiveawayAlerts, SOURCE_ID as GIVEAWAY_SOURCE_ID, worker as giveaway_worker
+        giveaway_source = next(source for source in sources if source.id == GIVEAWAY_SOURCE_ID)
+        latest_giveaway_source = await user.get_messages(giveaway_source, limit=1)
+        giveaway_alerts = GiveawayAlerts(
+            directory / "giveaway-alerts.sqlite3",
+            latest_giveaway_source[0].id if latest_giveaway_source else 0)
         from announcements import ensure_tables
         await asyncio.to_thread(ensure_tables)
         await seed_recent_news(bot, target, store, directory)
@@ -599,6 +609,10 @@ async def run(mode, directory, news_only=False):
             if messages and messages[0].grouped_id:
                 await asyncio.sleep(10)
             complete = await complete_album(user, source, messages)
+            try:
+                giveaway_alerts.enqueue(source.id, complete)
+            except sqlite3.Error:
+                logger.exception("Could not queue giveaway alert; reconciliation will retry")
             enqueue_new_messages(store, source.id, target.id, boundaries[source.id], complete,
                                  resumed_at=resumed_at)
 
@@ -686,9 +700,11 @@ async def run(mode, directory, news_only=False):
                 tasks.create_task(monitor_check_alerts())
             tasks.create_task(worker(user, bot, sources, target, store, directory))
             tasks.create_task(announcement_worker(bot, target, store))
+            tasks.create_task(giveaway_worker(giveaway_alerts, token))
             for source in sources:
                 tasks.create_task(reconciliation_worker(
-                    user, source, target, store, boundaries[source.id], resumed_at=resumed_at))
+                    user, source, target, store, boundaries[source.id], resumed_at=resumed_at,
+                    giveaway_alerts=giveaway_alerts))
             tasks.create_task(monitor_listener())
             await user.run_until_disconnected()
             raise ConnectionError("Listener disconnected; stop and inspect before restarting.")
@@ -699,6 +715,8 @@ async def run(mode, directory, news_only=False):
             try:
                 await user.disconnect()
             finally:
+                if giveaway_alerts:
+                    giveaway_alerts.close()
                 store.close()
 
 
