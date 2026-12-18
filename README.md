@@ -93,7 +93,8 @@
 
 ### 当前数据模型
 
-- `venues`：会所资料；`technician_codes` 存放逗号分隔的技师工号。
+- `venues`：会所资料。
+- `attendance_daily`：各会所当班工号名单；客人端出勤人数按当前班次名单计算。凯迪、大西洋、帝豪只计入已识别且确认成年的工号。
 - `venue_operational_status`、`venue_operational_status_audit`：会所独立营业状态、版本及管理员操作审计；与 `venues.status`（是否纳入业务展示）分开。
 - `venue_photos`：频道图片及消息记录。
 - `technicians`：独立技师记录。
@@ -102,7 +103,7 @@
 - `technician_photos`：照片 OCR 结果、出勤日期、候选工号及审核状态；Telegram `file_id` 只由后端使用。
 - `attendance_groups`：保存“名玺水汇会所”按牌号和服务分类解析出的每日技师列表。
 
-前端“今日出勤”数量目前根据 `technician_codes` 计算；技师团队列表则读取 `technicians` 表，两者是不同数据来源。当前数据库没有会所介绍字段，因此详情 API 暂时返回空介绍。
+客人端当班名单和出勤人数读取当前班次的 `attendance_daily`，不使用 `venues.technician_codes` 或 `technicians` 表。当前数据库没有会所介绍字段，因此详情 API 仍返回空介绍。
 
 ## 本地开发（Windows）
 

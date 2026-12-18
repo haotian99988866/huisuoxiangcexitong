@@ -8,6 +8,7 @@ import requests
 from media_caches import delivery_video_cache, video_cache
 
 logger = logging.getLogger(__name__)
+_UNCACHEABLE_FILE_IDS = set()
 
 
 def warm_video_rows(rows, cache, label):
@@ -18,6 +19,8 @@ def warm_video_rows(rows, cache, label):
     reserved = 0
     for row in rows:
         try:
+            if row["file_id"] in _UNCACHEABLE_FILE_IDS:
+                continue
             cached = cache.get(row["file_id"])
             if cached is not None:
                 reserved += cached.stat().st_size
@@ -52,7 +55,12 @@ def warm_video_rows(rows, cache, label):
                 )
             reserved += size
             logger.info("%s video %s cached (%s bytes)", label, row["id"], size)
-        except (requests.RequestException, ValueError, OSError) as exc:
+        except ValueError as exc:
+            _UNCACHEABLE_FILE_IDS.add(row["file_id"])
+            logger.error(
+                "Cannot cache %s video %s (%s); skipped", label, row["id"], exc
+            )
+        except (requests.RequestException, OSError) as exc:
             logger.error(
                 "Cannot cache %s video %s (%s); will retry", label, row["id"], type(exc).__name__
             )

@@ -388,7 +388,7 @@ API与主机器人启动时补齐订单字段及 `member_sales_config.phone_enab
 - 脚本启动 API、机器人、已构建的前端 Vite Preview 和固定隧道；跳过已运行的实例，并检查本地及公网页面、数据接口。本机前端更新后需先在 `miniapp` 目录执行 `npm run build`，再重启 Preview；Linux 部署由 Caddy 直接读取 `miniapp/dist`，构建完成即可生效。仅修改 API 或后端代码时才需要重启 API。
 - 重构禁止改动清单见 [`docs/重构护栏.md`](docs/重构护栏.md)；API 按域拆分后入口仍为 `bot/api_server.py`，蓝图在 `bot/api/`。
 - 当前电脑的用户启动目录已配置 `huisuo-services.cmd`，登录 Windows 后调用上述脚本。这不是系统服务，未登录时不会启动，也不负责进程崩溃后的自动重启。
-- 启动和服务日志位于 `%LOCALAPPDATA%\Huisuo\logs`。MySQL84 已配置为自动启动的 Windows 服务。
+- 启动和服务日志位于 `%LOCALAPPDATA%\Huisuo\logs`。MySQL84 已配置为自动启动的 Windows 服务。数据库连接使用 10 秒 `connect_timeout`，避免 MySQL 短暂不可达时请求一直等待。
 - BotFather 的 Main Mini App 和机器人菜单网址应保持为上述固定地址。电脑关机、休眠或断网时，小程序仍不可用。
 
 ### Windows 自动守护与独立告警
@@ -476,7 +476,7 @@ bot\venv\Scripts\python.exe bot\channel_sync.py status
 
 当前本机监听已切换为独立后台进程，并核实新的 `READY` 日志；关闭 VS Code 或原来的交互终端不影响该后台实例。当前用户启动目录已配置 `huisuo-channel-sync.lnk`，登录 Windows 后隐藏运行 `deploy\start-channel-sync.ps1`；脚本检查配置和已登录会话，已有监听进程则不重复启动，新实例最多等待 120 秒检查新的 `READY` 日志。启动结果写入 `%LOCALAPPDATA%\Huisuo\channel-sync\startup.log`，进程输出位于同目录的 `listener.out.log` / `listener.err.log`。这是用户登录自启，不是未登录也运行的系统服务，不提供崩溃自动重启；尚未通过真实重启验收。要取消自启，只删除用户启动目录中的 `huisuo-channel-sync.lnk`，不影响其他服务或当前运行实例。
 
-不要再在终端运行第二份 `run`；需要手动后台启动时执行 `powershell -NoProfile -ExecutionPolicy Bypass -File deploy\start-channel-sync.ps1`。查看 `%LOCALAPPDATA%\Huisuo\channel-sync\sync.log` 或运行 `status` 检查发送记录。停止后台时须先核实 `channel_sync.py run` 对应的具体进程 ID，并检查发送中的任务，再停止指定进程，不能按 Python 进程名批量结束，以免影响现有 API 和机器人。
+不要再在终端运行第二份 `run`；需要手动后台启动时执行 `powershell -NoProfile -ExecutionPolicy Bypass -File deploy\start-channel-sync.ps1`。查看 `%LOCALAPPDATA%\Huisuo\channel-sync\sync.log` 或运行 `status` 检查发送记录。`sync.log` 按 10 MB 轮转并保留 5 份；影视近期复查中不合格说明只写 debug，避免重复 WARNING。停止后台时须先核实 `channel_sync.py run` 对应的具体进程 ID，并检查发送中的任务，再停止指定进程，不能按 Python 进程名批量结束，以免影响现有 API 和机器人。
 
 ## 短剧合集
 
@@ -707,7 +707,7 @@ Register-ScheduledTask -TaskName 'HuisuoMovieNavigationBackfill' -Action $action
 ## KTV 视频启动加速
 
 KTV 包房列表和播放器交互保持不变。API 启动后通过单独的后台线程预取现有 KTV 视频，每轮完成后等待 60 秒再检查新文件，不占用 API 请求线程下载缓存。
-视频缓存保存在 `%LOCALAPPDATA%\Huisuo\ktv-video-cache`（未设置时使用系统临时目录），以 Telegram 文件 ID 的哈希隔离，重启后可复用；总量上限 512 MB，单文件上限 32 MB。完整下载并校验声明大小及 MP4/WebM 容器标识后才原子发布，空间不足时淘汰旧文件，不能缓存的文件明确记录错误并保留原 Telegram 转发路径。
+视频缓存保存在 `%LOCALAPPDATA%\Huisuo\ktv-video-cache`（未设置时使用系统临时目录），以 Telegram 文件 ID 的哈希隔离，重启后可复用；总量上限 512 MB，单文件上限 32 MB。完整下载并校验声明大小及 MP4/WebM 容器标识后才原子发布，空间不足时淘汰旧文件，不能缓存的文件明确记录错误并保留原 Telegram 转发路径。超出单文件上限、缺少大小或容器校验失败的文件记为跳过，同一 API 进程内不再每 60 秒重试；网络错误仍会重试。
 视频接口仍先查询数据库确认包房视频存在；命中本地缓存后支持 Range/206、拖动进度、HEAD 与 ETag/304，响应头 `X-Media-Cache` 为 `HIT`。缓存未就绪时为 `MISS`，继续使用原流式转发，不阻塞等待整段下载；转发结束或客户端断开时关闭上游连接。新增视频首次缓存完成前仍可能等待 Telegram 回源，客人实际播放速度仍受服务器上传和客人网络影响。
 
 ## 展示服务租赁基础（暂未开通真实租户）

@@ -179,7 +179,7 @@ def video_metadata(message, source=SOURCES[0]):
     try:
         caption = clean_movie_caption(message.message, source)
     except ValueError as error:
-        logger.warning("Movie caption ineligible message=%s: %s", message.id, error)
+        logger.debug("Movie caption ineligible message=%s: %s", message.id, error)
         return None
     parsed = parse_caption(caption)
     if (not parsed or re.search(

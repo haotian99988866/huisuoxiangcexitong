@@ -1,7 +1,12 @@
 import types
 import unittest
+from unittest.mock import patch
+import uuid
+
+import pymysql
 
 import admin
+from db import get_conn
 import welcome
 
 
@@ -34,9 +39,40 @@ def msg(admin_id, text):
 
 
 class AdminTests(unittest.TestCase):
-    def setUp(self):
+    @classmethod
+    def setUpClass(cls):
+        cls.root = get_conn()
+        cls.database = "test_admin_" + uuid.uuid4().hex[:16]
+        with cls.root.cursor() as cur:
+            cur.execute(f"CREATE DATABASE `{cls.database}` CHARACTER SET utf8mb4")
+        cls.addClassCleanup(cls.cleanup_database)
+
+        def connect():
+            return pymysql.connect(
+                host=cls.root.host,
+                port=cls.root.port,
+                user=cls.root.user,
+                password=cls.root.password,
+                database=cls.database,
+                charset="utf8mb4",
+                cursorclass=pymysql.cursors.DictCursor,
+                connect_timeout=10,
+            )
+
+        patcher = patch.object(admin, "get_conn", side_effect=connect)
+        patcher.start()
+        cls.addClassCleanup(patcher.stop)
         admin.ensure_tables()
+
+    @classmethod
+    def cleanup_database(cls):
+        with cls.root.cursor() as cur:
+            cur.execute(f"DROP DATABASE `{cls.database}`")
+        cls.root.close()
+
+    def setUp(self):
         admin.set_setting("promo", None)
+        admin._pending.clear()
 
     def tearDown(self):
         admin.set_setting("promo", None)

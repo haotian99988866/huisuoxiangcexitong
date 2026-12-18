@@ -6,6 +6,7 @@ from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 import json
 import logging
+from logging.handlers import RotatingFileHandler
 import os
 from pathlib import Path
 import sqlite3
@@ -784,7 +785,12 @@ def main():
     directory.mkdir(parents=True, exist_ok=True)
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
-        handlers=[logging.StreamHandler(), logging.FileHandler(directory / "sync.log", encoding="utf-8")],
+        handlers=[
+            logging.StreamHandler(),
+            RotatingFileHandler(
+                directory / "sync.log", maxBytes=10 * 1024 * 1024, backupCount=5, encoding="utf-8"
+            ),
+        ],
     )
     logging.getLogger("telethon").setLevel(logging.WARNING)
     with single_instance(directory) if args.mode != "status" else nullcontext():

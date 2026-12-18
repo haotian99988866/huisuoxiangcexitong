@@ -12,5 +12,6 @@ def get_conn():
         password=os.getenv("DB_PASSWORD", ""),
         database=os.getenv("DB_NAME", "venue_db"),
         charset="utf8mb4",
-        cursorclass=pymysql.cursors.DictCursor
+        cursorclass=pymysql.cursors.DictCursor,
+        connect_timeout=10,
     )

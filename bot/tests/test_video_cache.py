@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import os
 import tempfile
 import unittest
 from unittest.mock import MagicMock, Mock, patch
@@ -236,6 +237,23 @@ class VideoCacheTest(unittest.TestCase):
             ], self.cache, "Delivery")
             download.assert_not_called()
         self.assertIsNone(self.cache.get("second"))
+
+    def test_warmup_skips_uncacheable_videos_without_retrying(self):
+        import media_warmup
+
+        media_warmup._UNCACHEABLE_FILE_IDS.clear()
+        self.addCleanup(media_warmup._UNCACHEABLE_FILE_IDS.clear)
+        info = MagicMock()
+        info.__enter__.return_value.json.return_value = {
+            "ok": True, "result": {"file_path": "video.mp4", "file_size": self.cache.max_file_bytes + 1}
+        }
+        with patch.dict("os.environ", {"TELEGRAM_BOT_TOKEN": "test"}), \
+                patch.object(api_server.requests, "get", return_value=info) as download:
+            api_server.warm_video_rows([{"id": 9, "file_id": "huge"}], self.cache, "Delivery")
+            self.assertEqual(download.call_count, 1)
+            api_server.warm_video_rows([{"id": 9, "file_id": "huge"}], self.cache, "Delivery")
+            self.assertEqual(download.call_count, 1)
+        self.assertIsNone(self.cache.get("huge"))
 
 
 if __name__ == "__main__":
