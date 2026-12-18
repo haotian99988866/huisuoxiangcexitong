@@ -74,6 +74,24 @@ class CheckAlertTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertFalse(check_alerts.relevant(text))
 
+    def test_explicit_police_checks_of_business_premises(self):
+        for text in (
+            "十几个警察在查搞金融的公司",
+            "警方正在查附近的商铺",
+            "某公司被警察查了",
+            "憲兵查一家店舖",
+        ):
+            with self.subTest(text=text):
+                self.assertTrue(check_alerts.relevant(text))
+        for text in (
+            "警察到公司门口吃饭",
+            "警方提醒查询公司注册资料",
+            "公司检查员工考勤",
+            "警察到商铺购物",
+        ):
+            with self.subTest(text=text):
+                self.assertFalse(check_alerts.relevant(text))
+
     def test_authorized_start_is_cambodia_midnight(self):
         self.assertEqual(check_alerts.START_AT, datetime(2026, 12, 4, 17, tzinfo=timezone.utc))
 
