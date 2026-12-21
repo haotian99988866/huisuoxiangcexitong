@@ -1,4 +1,4 @@
-"""Sync current-shift delivery attendance and public media into the 外送 hub channel."""
+"""Mirror new 160/170/180 posts into the 外送 hub channel, without buttons."""
 from hashlib import sha256
 from html import escape
 from urllib.parse import quote
@@ -12,6 +12,7 @@ import pymysql
 import requests
 from telebot import apihelper, types
 
+from config.channels import LISTEN_CHANNELS
 from db import get_conn
 from delivery_age import extract_work_no
 from delivery_posts import attendance_publication, permitted_rows, public_person_media
@@ -29,7 +30,7 @@ HUB_CHANNEL_USERNAME = "qihaogg01"
 HUB_CHANNEL_URL = f"https://t.me/{HUB_CHANNEL_USERNAME}"
 HUB_VENUE_IDS = (9, 8, 7)
 FOOTER_VENUE_ID = 0
-FOOTER_LAYOUT_VERSION = 3
+FOOTER_LAYOUT_VERSION = 4
 LAYOUT_VERSION = 2
 MAX_ALBUM_SIZE = 10
 SOURCE_LINK_RE = re.compile(r"(https?://\S+|t\.me/\S+|www\.\S+)", re.I)
@@ -64,10 +65,33 @@ CREATE TABLE IF NOT EXISTS delivery_hub_posts (
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 )
 """
+MIRROR_SQL = """
+CREATE TABLE IF NOT EXISTS delivery_hub_mirrors (
+    source_chat_id BIGINT NOT NULL,
+    post_key VARCHAR(80) NOT NULL,
+    message_ids JSON NOT NULL,
+    due_at DATETIME NOT NULL,
+    status VARCHAR(20) NOT NULL DEFAULT 'queued',
+    hub_message_ids JSON NULL,
+    error VARCHAR(255) NULL,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (source_chat_id, post_key),
+    INDEX idx_delivery_hub_mirrors_due (status, due_at)
+)
+"""
+MIRROR_CONTENT_TYPES = frozenset((
+    "text", "photo", "video", "document", "audio", "animation",
+    "voice", "video_note", "sticker",
+))
+MIRROR_SINGLE_QUIET_SECONDS = 3
+MIRROR_ALBUM_QUIET_SECONDS = 20
+SOURCE_FOOTER_MARKERS = ("本频道每日更新", "打开小程序，所有会所实时出勤")
 
 _timers = {}
 _timers_lock = threading.Lock()
 _publish_lock = threading.Lock()
+_mirror_lock = threading.Lock()
+_mirror_worker_started = False
 
 
 def ensure_tables():
@@ -75,9 +99,18 @@ def ensure_tables():
     try:
         with conn.cursor() as cursor:
             cursor.execute(CREATE_SQL)
+            cursor.execute(MIRROR_SQL)
         conn.commit()
     finally:
         conn.close()
+
+
+def source_chat_ids():
+    return frozenset(
+        int(chat_id)
+        for chat_id, config in LISTEN_CHANNELS.items()
+        if config["venue_id"] in DELIVERY_VENUE_IDS
+    )
 
 
 def venue_name(venue_id, catalog=None):
@@ -602,20 +635,44 @@ def footer_keyboard(links=None):
         markup.row(*row)
     for nav_row in channel_keyboard().keyboard:
         markup.row(*nav_row)
-    markup.row(types.InlineKeyboardButton("返回导航", url=link_url("nav.home"), style="primary"))
+    rows = markup.keyboard
+    rows[2][0].text = "吉隆坡外送"
+    rows[2][0].url = link_url("activity")
+    rows[3][1].text = "返回导航"
+    rows[3][1].url = link_url("nav.home")
+    rows[3][1].style = "primary"
     return markup
 
 
-def footer_hash(links):
+def footer_hash(links=None):
     payload = {
         "layout": FOOTER_LAYOUT_VERSION,
+        "text": footer_text(),
         "channels": [
             {"venue_id": venue_id, "url": link_url(HUB_VENUE_LINK_KEYS[venue_id])}
             for venue_id in HUB_VENUE_IDS
         ],
-        "links": [{"venue_id": venue_id, "message_id": message_id} for venue_id, message_id in links],
+        "nav": link_url("nav.home"),
     }
     return sha256(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def _pin_footer(bot, message_id):
+    if not message_id:
+        return
+    try:
+        _call(bot.pin_chat_message, HUB_CHANNEL_ID, int(message_id), disable_notification=True)
+    except Exception:
+        logger.exception("外送频道挂底置顶失败 message_id=%s", message_id)
+
+
+def _unpin_footer(bot, message_id):
+    if not message_id:
+        return
+    try:
+        _call(bot.unpin_chat_message, HUB_CHANNEL_ID, message_id=int(message_id))
+    except Exception:
+        logger.warning("外送频道旧挂底取消置顶失败 message_id=%s", message_id)
 
 
 def clear_footer(bot):
@@ -637,10 +694,7 @@ def clear_footer(bot):
 
 
 def _refresh_footer_now(bot, force=False):
-    links = venue_first_links()
-    if not links:
-        return clear_footer(bot)
-    content_hash = footer_hash(links)
+    content_hash = footer_hash()
     with _publish_lock:
         previous = _load_post(FOOTER_VENUE_ID)
         if (
@@ -649,6 +703,7 @@ def _refresh_footer_now(bot, force=False):
             and previous.get("content_hash") == content_hash
             and previous.get("message_ids")
         ):
+            _pin_footer(bot, previous["message_ids"][-1])
             return previous["message_ids"]
         sent = _call(
             bot.send_message,
@@ -656,11 +711,9 @@ def _refresh_footer_now(bot, force=False):
             footer_text(),
             disable_web_page_preview=True,
             disable_notification=True,
-            reply_markup=footer_keyboard(links),
+            reply_markup=footer_keyboard(),
         )
-        first_shift = _load_post(links[0][0]) or {}
-        shift_start = first_shift.get("shift_start") or current_shift_window()[0]
-        shift_name = first_shift.get("shift_name") or current_shift_window()[2]
+        shift_start, _, shift_name = current_shift_window()
         _save_post(
             FOOTER_VENUE_ID,
             shift_start,
@@ -669,7 +722,10 @@ def _refresh_footer_now(bot, force=False):
             content_hash,
         )
         old_ids = (previous or {}).get("message_ids") or []
+        for old_id in old_ids:
+            _unpin_footer(bot, old_id)
         leftover = _delete_ids(bot, old_ids) if old_ids else []
+        _pin_footer(bot, sent.message_id)
         if leftover:
             _save_post(
                 FOOTER_VENUE_ID,
@@ -678,7 +734,7 @@ def _refresh_footer_now(bot, force=False):
                 leftover + [sent.message_id],
                 content_hash,
             )
-        logger.info("外送频道挂底已更新 venues=%s message_id=%s", len(links), sent.message_id)
+        logger.info("外送频道挂底已更新 message_id=%s", sent.message_id)
         time.sleep(SEND_GAP_SECONDS)
         return [sent.message_id]
 
@@ -763,23 +819,12 @@ def publish_venue(bot, venue_id, now=None):
 
 
 def schedule_venue(bot, venue_id, delay=QUIET_SECONDS):
-    if venue_id not in HUB_VENUE_IDS:
-        return
-    with _timers_lock:
-        previous = _timers.pop(venue_id, None)
-        if previous:
-            previous.cancel()
-        timer = threading.Timer(delay, _fire, args=(bot, venue_id))
-        timer.daemon = True
-        _timers[venue_id] = timer
-        timer.start()
+    return
 
 
 def schedule_all(bot, delay=STARTUP_DELAY_SECONDS):
-    for index, venue_id in enumerate(HUB_VENUE_IDS):
-        schedule_venue(bot, venue_id, delay=delay + index * 8)
-    footer_delay = delay + len(HUB_VENUE_IDS) * 8 + 20
-    timer = threading.Timer(footer_delay, lambda: refresh_footer(bot, force=True))
+    start_mirror_worker(bot)
+    timer = threading.Timer(delay, lambda: refresh_footer(bot, force=True))
     timer.daemon = True
     timer.start()
 
@@ -791,3 +836,198 @@ def _fire(bot, venue_id):
         publish_venue(bot, venue_id)
     except Exception:
         logger.exception("外送频道出勤定时同步失败 venue=%s", venue_id)
+
+
+def _json_ids(value):
+    if isinstance(value, str):
+        value = json.loads(value)
+    return [int(item) for item in (value or [])]
+
+
+def _is_source_footer(message):
+    text = (getattr(message, "text", None) or getattr(message, "caption", None) or "")
+    if any(marker in text for marker in SOURCE_FOOTER_MARKERS):
+        return True
+    try:
+        from footer import _get_last
+        last = _get_last(message.chat.id)
+    except Exception:
+        logger.exception("读取外送原频道挂底失败 chat=%s", message.chat.id)
+        return False
+    return bool(last) and int(last) == int(message.message_id)
+
+
+def enqueue_source_post(message):
+    chat_id = int(message.chat.id)
+    if chat_id not in source_chat_ids():
+        return False
+    content_type = getattr(message, "content_type", None)
+    if content_type not in MIRROR_CONTENT_TYPES:
+        return False
+    author = getattr(message, "from_user", None)
+    if author and getattr(author, "is_bot", False):
+        return False
+    if _is_source_footer(message):
+        return False
+    album = getattr(message, "media_group_id", None)
+    post_key = f"album:{album}" if album else f"message:{int(message.message_id)}"
+    delay = MIRROR_ALBUM_QUIET_SECONDS if album else MIRROR_SINGLE_QUIET_SECONDS
+    conn = get_conn()
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "SELECT message_ids, status FROM delivery_hub_mirrors"
+                " WHERE source_chat_id=%s AND post_key=%s",
+                (chat_id, post_key),
+            )
+            row = cursor.fetchone()
+            if row and row["status"] in {"done", "sending", "uncertain"}:
+                return False
+            ids = _json_ids(row["message_ids"]) if row else []
+            if int(message.message_id) not in ids:
+                ids.append(int(message.message_id))
+            ids.sort()
+            cursor.execute(
+                """
+                INSERT INTO delivery_hub_mirrors
+                    (source_chat_id, post_key, message_ids, due_at, status)
+                VALUES (%s, %s, %s, DATE_ADD(NOW(), INTERVAL %s SECOND), 'queued')
+                ON DUPLICATE KEY UPDATE
+                    message_ids=VALUES(message_ids),
+                    due_at=IF(status='queued', VALUES(due_at), due_at),
+                    status=IF(status='queued', 'queued', status)
+                """,
+                (chat_id, post_key, json.dumps(ids), delay),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+    return True
+
+
+def recover_mirrors():
+    conn = get_conn()
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "UPDATE delivery_hub_mirrors SET status='uncertain',"
+                " error='Interrupted during hub mirror; inspect target manually'"
+                " WHERE status='sending'"
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _load_due_mirrors():
+    conn = get_conn()
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "SELECT source_chat_id, post_key, message_ids, status"
+                " FROM delivery_hub_mirrors"
+                " WHERE status='queued' AND due_at<=NOW()"
+                " ORDER BY due_at, source_chat_id, post_key"
+                " LIMIT 10"
+            )
+            return cursor.fetchall()
+    finally:
+        conn.close()
+
+
+def _update_mirror(source_chat_id, post_key, status, *, hub_message_ids=None, error=None):
+    conn = get_conn()
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "UPDATE delivery_hub_mirrors"
+                " SET status=%s, hub_message_ids=%s, error=%s"
+                " WHERE source_chat_id=%s AND post_key=%s",
+                (
+                    status,
+                    json.dumps(list(hub_message_ids)) if hub_message_ids is not None else None,
+                    error,
+                    source_chat_id,
+                    post_key,
+                ),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _copy_source_post(bot, source_chat_id, message_ids):
+    if len(message_ids) == 1:
+        sent = _call(
+            bot.copy_message,
+            HUB_CHANNEL_ID,
+            source_chat_id,
+            message_ids[0],
+            disable_notification=True,
+        )
+        return [int(sent.message_id)]
+    sent = _call(
+        bot.copy_messages,
+        HUB_CHANNEL_ID,
+        source_chat_id,
+        message_ids,
+        disable_notification=True,
+    )
+    if not sent or len(sent) != len(message_ids):
+        raise RuntimeError("外送频道原样同步媒体组不完整")
+    return [int(item.message_id) for item in sent]
+
+
+def process_due_mirrors(bot):
+    processed = 0
+    with _mirror_lock:
+        for row in _load_due_mirrors():
+            source_chat_id = int(row["source_chat_id"])
+            post_key = row["post_key"]
+            message_ids = _json_ids(row["message_ids"])
+            _update_mirror(source_chat_id, post_key, "sending")
+            try:
+                hub_ids = _copy_source_post(bot, source_chat_id, message_ids)
+            except Exception:
+                _update_mirror(
+                    source_chat_id,
+                    post_key,
+                    "uncertain",
+                    error="Hub mirror outcome unknown; inspect target before retrying",
+                )
+                logger.exception(
+                    "外送频道原样同步结果不明 source=%s key=%s; not resent",
+                    source_chat_id,
+                    post_key,
+                )
+                continue
+            _update_mirror(source_chat_id, post_key, "done", hub_message_ids=hub_ids)
+            logger.info(
+                "外送频道已原样同步 source=%s key=%s hub=%s",
+                source_chat_id,
+                post_key,
+                hub_ids,
+            )
+            processed += 1
+            time.sleep(SEND_GAP_SECONDS)
+            refresh_footer(bot, force=True)
+    return processed
+
+
+def start_mirror_worker(bot):
+    global _mirror_worker_started
+    if _mirror_worker_started:
+        return
+    recover_mirrors()
+    _mirror_worker_started = True
+
+    def run():
+        while True:
+            try:
+                process_due_mirrors(bot)
+            except Exception:
+                logger.exception("外送频道原样同步队列不可用")
+            time.sleep(2)
+
+    threading.Thread(target=run, daemon=True, name="delivery-hub-mirror").start()
+    logger.warning("Delivery hub mirror READY: copy new source posts without buttons")

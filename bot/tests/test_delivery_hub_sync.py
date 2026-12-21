@@ -50,6 +50,25 @@ class FakeBot:
     def delete_message(self, chat_id, message_id):
         self.deleted.append((chat_id, message_id))
 
+    def copy_message(self, chat_id, from_chat_id, message_id, **kwargs):
+        message = self._message()
+        self.sent.append(("copy", chat_id, from_chat_id, message_id, kwargs, message.message_id))
+        return message
+
+    def copy_messages(self, chat_id, from_chat_id, message_ids, **kwargs):
+        messages = []
+        for source_id in message_ids:
+            message = self._message()
+            self.sent.append(("copy_album", chat_id, from_chat_id, source_id, kwargs, message.message_id))
+            messages.append(message)
+        return messages
+
+    def pin_chat_message(self, chat_id, message_id, **kwargs):
+        self.sent.append(("pin", chat_id, message_id, kwargs, message_id))
+
+    def unpin_chat_message(self, chat_id, message_id=None, **kwargs):
+        self.sent.append(("unpin", chat_id, message_id, kwargs, message_id))
+
 
 def snapshot(**overrides):
     data = {
@@ -189,17 +208,16 @@ class DeliveryHubSyncTests(unittest.TestCase):
         self.assertEqual(buttons[0]["url"], link_url("delivery.160"))
         self.assertEqual([[button["text"] for button in row] for row in rows[1:]], [
             ["推荐服务", "昊天西港信息服务"],
-            ["西港外送", "西港会所", "金边外送"],
-            ["小程序", "吉隆坡外送", "联系昊天"],
-            ["返回导航"],
+            ["吉隆坡外送", "西港会所", "金边外送"],
+            ["小程序", "返回导航", "联系昊天"],
         ])
-        self.assertEqual([[button["style"] for button in row] for row in rows[1:4]], [
+        self.assertEqual([[button["style"] for button in row] for row in rows[1:]], [
             ["primary", "primary"],
             ["danger", "danger", "danger"],
-            ["success", "danger", "success"],
+            ["success", "primary", "success"],
         ])
-        self.assertEqual(rows[-1][0]["url"], link_url("nav.home"))
-        self.assertEqual(rows[-1][0]["style"], "primary")
+        self.assertEqual(rows[2][0]["url"], link_url("activity"))
+        self.assertEqual(rows[3][1]["url"], link_url("nav.home"))
         markup = photos[0][3]["reply_markup"].to_dict()["inline_keyboard"][0]
         self.assertEqual([button["text"] for button in markup], ["小程序查看", "联系昊天"])
         self.assertEqual(markup[0]["url"], "https://t.me/haotianzhaopian_bot?startapp=delivery")
@@ -216,6 +234,7 @@ class DeliveryHubSyncTests(unittest.TestCase):
         latest_footer = [item for item in bot.sent if item[0] == "text"][-1]
         latest_buttons = latest_footer[3]["reply_markup"].to_dict()["inline_keyboard"][0]
         self.assertEqual(latest_buttons[0]["url"], link_url("delivery.160"))
+        self.assertTrue(any(item[0] == "pin" for item in bot.sent))
 
     def test_captioned_album_sends_group_then_system_text(self):
         bot = FakeBot()
@@ -278,6 +297,116 @@ class DeliveryHubSyncTests(unittest.TestCase):
         bot = FakeBot()
         self.assertIsNone(hub.publish_venue(bot, 1))
         self.assertEqual(bot.sent, [])
+
+
+class DeliveryHubMirrorTests(unittest.TestCase):
+    SOURCE_CHAT_ID = -1002433638615
+
+    def setUp(self):
+        hub.ensure_tables()
+        self.footer_backup = hub._load_post(hub.FOOTER_VENUE_ID)
+        self.gap_patch = patch.object(hub, "SEND_GAP_SECONDS", 0)
+        self.gap_patch.start()
+        self.addCleanup(self.gap_patch.stop)
+        self._clear_jobs()
+
+    def tearDown(self):
+        self._clear_jobs()
+        if self.footer_backup:
+            hub._save_post(
+                hub.FOOTER_VENUE_ID,
+                self.footer_backup["shift_start"],
+                self.footer_backup["shift_name"],
+                self.footer_backup["message_ids"],
+                self.footer_backup["content_hash"],
+            )
+        else:
+            hub._delete_post(hub.FOOTER_VENUE_ID)
+
+    def _clear_jobs(self):
+        conn = hub.get_conn()
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    "DELETE FROM delivery_hub_mirrors WHERE source_chat_id = %s",
+                    (self.SOURCE_CHAT_ID,),
+                )
+            conn.commit()
+        finally:
+            conn.close()
+
+    def _message(self, message_id, content_type="photo", album=None, text=None, bot=False):
+        return SimpleNamespace(
+            chat=SimpleNamespace(id=self.SOURCE_CHAT_ID),
+            message_id=message_id,
+            content_type=content_type,
+            media_group_id=album,
+            text=text,
+            caption=None,
+            from_user=SimpleNamespace(is_bot=bot) if bot else None,
+        )
+
+    def test_new_source_post_is_copied_without_buttons_then_footer_is_pinned(self):
+        bot = FakeBot()
+        self.assertTrue(hub.enqueue_source_post(self._message(8801)))
+        conn = hub.get_conn()
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    "UPDATE delivery_hub_mirrors SET due_at=NOW()"
+                    " WHERE source_chat_id=%s AND post_key=%s",
+                    (self.SOURCE_CHAT_ID, "message:8801"),
+                )
+            conn.commit()
+        finally:
+            conn.close()
+        self.assertEqual(hub.process_due_mirrors(bot), 1)
+        copies = [item for item in bot.sent if item[0] == "copy"]
+        self.assertEqual(len(copies), 1)
+        self.assertEqual(copies[0][1], hub.HUB_CHANNEL_ID)
+        self.assertEqual(copies[0][2], self.SOURCE_CHAT_ID)
+        self.assertEqual(copies[0][3], 8801)
+        self.assertNotIn("reply_markup", copies[0][4])
+        footer = [item for item in bot.sent if item[0] == "text"][-1]
+        self.assertEqual(footer[2], hub.footer_text())
+        self.assertEqual(bot.sent[-1][0], "pin")
+        self.assertFalse(hub.enqueue_source_post(self._message(8801)))
+
+    def test_album_is_copied_as_group(self):
+        bot = FakeBot()
+        self.assertTrue(hub.enqueue_source_post(self._message(8811, album="g-mirror")))
+        self.assertTrue(hub.enqueue_source_post(self._message(8812, album="g-mirror")))
+        conn = hub.get_conn()
+        try:
+            with conn.cursor() as cursor:
+                cursor.execute(
+                    "UPDATE delivery_hub_mirrors SET due_at=NOW()"
+                    " WHERE source_chat_id=%s AND post_key=%s",
+                    (self.SOURCE_CHAT_ID, "album:g-mirror"),
+                )
+            conn.commit()
+        finally:
+            conn.close()
+        self.assertEqual(hub.process_due_mirrors(bot), 1)
+        copies = [item for item in bot.sent if item[0] == "copy_album"]
+        self.assertEqual([item[3] for item in copies], [8811, 8812])
+        self.assertTrue(all("reply_markup" not in item[4] for item in copies))
+
+    def test_source_footer_and_bot_posts_are_not_mirrored(self):
+        self.assertFalse(hub.enqueue_source_post(self._message(
+            8821, content_type="text",
+            text="📍 本频道每日更新：今日出勤名单 · 技师照片 · 价格",
+        )))
+        self.assertFalse(hub.enqueue_source_post(self._message(8822, bot=True)))
+        self.assertFalse(hub.enqueue_source_post(SimpleNamespace(
+            chat=SimpleNamespace(id=hub.HUB_CHANNEL_ID),
+            message_id=1,
+            content_type="photo",
+            media_group_id=None,
+            text=None,
+            caption=None,
+            from_user=None,
+        )))
 
 
 if __name__ == "__main__":

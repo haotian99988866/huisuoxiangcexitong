@@ -71,9 +71,9 @@ from venue_hub_sync import (
     schedule_venue as schedule_venue_hub,
 )
 from delivery_hub_sync import (
+    enqueue_source_post as enqueue_delivery_hub_post,
     ensure_tables as ensure_delivery_hub_tables,
     schedule_all as schedule_delivery_hub_all,
-    schedule_venue as schedule_delivery_hub,
 )
 from admin import (
     BROADCAST_CONTENT_TYPES,
@@ -928,7 +928,7 @@ def handle_photo_message(message):
     if get_venue_config(message.chat.id):
         schedule_footer(bot, message.chat.id)
     if venue_config["venue_id"] in DELIVERY_VENUE_IDS:
-        schedule_delivery_hub(bot, venue_config["venue_id"])
+        enqueue_delivery_hub_post(message)
         return
 
     primary_tag = venue_config["primary_tag"]
@@ -1183,6 +1183,7 @@ def handle_attendance_text(message):
     if save_delivery_text(message):
         if message.text and get_venue_config(message.chat.id):
             schedule_footer(bot, message.chat.id)
+        enqueue_delivery_hub_post(message)
         return
     # 完整版 / 全部名单由机器人回复，不再当初稿解析，避免循环
     if is_complete_attendance_text(text) or is_massage_complete_message(text):
@@ -1355,7 +1356,7 @@ def handle_other_channel_post(message):
     save_delivery_media(message)
     venue_config = get_venue_config(message.chat.id)
     if venue_config and venue_config["venue_id"] in DELIVERY_VENUE_IDS:
-        schedule_delivery_hub(bot, venue_config["venue_id"])
+        enqueue_delivery_hub_post(message)
     if venue_config and venue_config["venue_id"] in (4, 5, 6) and message.video:
         from venue_duty_cleanup import record_media
         record_media(message, venue_config["venue_id"])

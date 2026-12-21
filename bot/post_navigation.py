@@ -33,7 +33,7 @@ VENUE_SUBCHANNEL_IDS = frozenset(
 NO_AUTO_NAVIGATION_CHANNEL_IDS = frozenset(
     int(channel_id) for channel_id, config in LISTEN_CHANNELS.items()
     if config["venue_id"] in range(4, 10)
-)
+) | frozenset((DELIVERY_CHANNEL_ID,))
 CHANNEL_POST_CONTENT_TYPES = tuple(dict.fromkeys(("text", *util.content_type_media)))
 VENUE_MENU_URL = "https://t.me/wnshs01/22455"
 DELIVERY_MENU_URL = "https://t.me/qihaogg01/24437"

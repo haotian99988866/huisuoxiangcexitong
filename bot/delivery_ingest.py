@@ -377,11 +377,7 @@ def start_worker(bot):
     def run():
         while True:
             try:
-                processed = process_pending() or []
-                if processed:
-                    from delivery_hub_sync import schedule_venue as schedule_delivery_hub
-                    for venue_id in dict.fromkeys(processed):
-                        schedule_delivery_hub(bot, venue_id)
+                process_pending()
                 deliver_notices(bot)
             except (pymysql.MySQLError, ValueError, RuntimeError):
                 logger.exception("Delivery ingestion queue unavailable")

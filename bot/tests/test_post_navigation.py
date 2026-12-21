@@ -261,7 +261,8 @@ class NavigationTests(unittest.TestCase):
 
     def test_six_channels_skip_single_posts_albums_and_already_queued_jobs(self):
         channels = {-1002219327758, -1002242032486, -1002242001555,
-                    -1002219602447, -1002257887031, -1002433638615}
+                    -1002219602447, -1002257887031, -1002433638615,
+                    navigation.DELIVERY_CHANNEL_ID}
         self.assertEqual(navigation.NO_AUTO_NAVIGATION_CHANNEL_IDS, channels)
         bot = Mock()
         for chat_id in channels:
@@ -369,8 +370,6 @@ class NavigationTests(unittest.TestCase):
              "first_message_id": 2001, "last_message_id": 2001},
             {"chat_id": navigation.VENUE_CHANNEL_ID, "post_key": "message:901",
              "first_message_id": 901, "last_message_id": 901},
-            {"chat_id": navigation.DELIVERY_CHANNEL_ID, "post_key": "message:1001",
-             "first_message_id": 1001, "last_message_id": 1001},
             {"chat_id": -1002324026180, "post_key": "message:1401",
              "first_message_id": 1401, "last_message_id": 1401},
             {"chat_id": -1002323001411, "post_key": "message:1501",
@@ -380,11 +379,11 @@ class NavigationTests(unittest.TestCase):
         )
         expected_row_lengths = (
             ([3, 2, 2], [3, 2, 2], [2, 1, 3, 3, 3, 1, 1, 1],
-             [3, 3, 3, 3], [3, 3, 3])
+             [3, 3, 3, 3])
             + ([3, 3],) * 3
         )
         for row, expected_message_id, expected_lengths in zip(
-                rows, (701, 801, 2001, 901, 1001, 1401, 1501, 1601), expected_row_lengths):
+                rows, (701, 801, 2001, 901, 1401, 1501, 1601), expected_row_lengths):
             with patch("post_navigation.update") as update:
                 navigation.deliver(bot, row)
             self.assertEqual(bot.edit_message_reply_markup.call_args.kwargs["message_id"],
