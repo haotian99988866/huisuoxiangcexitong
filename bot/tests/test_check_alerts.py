@@ -61,15 +61,17 @@ class CheckAlertTests(unittest.TestCase):
             "警方搜查宿舍",
             "#网友投稿 某公寓2 很多宪兵 请注意❗️",
             "附近有警察，请大家注意",
+            "西港今晚查房",
+            "很多宪兵参加庆典",
+            "警察在公寓门口吃饭",
+            "现场有警力",
         ):
             with self.subTest(text=text):
                 self.assertTrue(check_alerts.relevant(text))
         for text in (
             "公寓出租，欢迎看房",
-            "警察在公寓门口吃饭",
             "酒店重新装修，暂不营业",
             "公寓今晚不准下楼",
-            "很多宪兵参加庆典",
         ):
             with self.subTest(text=text):
                 self.assertFalse(check_alerts.relevant(text))
@@ -83,11 +85,11 @@ class CheckAlertTests(unittest.TestCase):
         ):
             with self.subTest(text=text):
                 self.assertTrue(check_alerts.relevant(text))
+        self.assertTrue(check_alerts.relevant("警察到公司门口吃饭"))
+        self.assertTrue(check_alerts.relevant("警察到商铺购物"))
         for text in (
-            "警察到公司门口吃饭",
             "警方提醒查询公司注册资料",
             "公司检查员工考勤",
-            "警察到商铺购物",
         ):
             with self.subTest(text=text):
                 self.assertFalse(check_alerts.relevant(text))

@@ -12,7 +12,8 @@ from service_posts import CONTACT_FIELD, EMAIL, PHONE
 
 START_AT = datetime(2026, 12, 5, tzinfo=timezone(timedelta(hours=7))).astimezone(timezone.utc)
 CHECK = re.compile(
-    r"查车|查車|查护照|查護照|查证件|查證件|交警.{0,12}(?:执勤|執勤|检查|檢查|查)|"
+    r"查车|查車|查护照|查護照|查证件|查證件|查房|交警.{0,12}(?:执勤|執勤|检查|檢查|查)|"
+    r"警察|宪兵|憲兵|警力|"
     r"(?:移民局|警察|警方|宪兵|憲兵).{0,12}"
     r"(?:检查|檢查|查证件|查證件|查护照|查護照|查楼|查樓|"
     r"突查|搜查|清查|封楼|封樓|封锁|封鎖|占领|占領)|"
