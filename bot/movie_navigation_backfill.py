@@ -17,10 +17,10 @@ from telethon.sessions import MemorySession
 
 from channel_sync import credentials, resolve_channel, state_directory
 from db import get_conn
-from movie_navigation import MOVIE_BUTTON_ROWS, movie_buttons
+from movie_navigation import movie_button_rows, movie_buttons
 from movie_ingest import SOURCES, store_path
 from movies import MOVIE_CHANNEL_ID, MOVIE_CHANNEL_USERNAME
-from post_navigation import BUTTON_ROWS, CHECK_ALERT_LABEL, CHECK_ALERT_URL
+from post_navigation import check_alert_row
 from welcome import BOT_URL, CONTACT_URL
 
 logger = logging.getLogger(__name__)
@@ -64,29 +64,54 @@ def _layout(markup):
     return tuple(result)
 
 
+LEGACY_MOVIE_MARKUP = (
+    (("外送", "https://t.me/qihaogg01/24437"),
+     ("福利专区", "https://t.me/cryymk"),
+     ("会所", "https://t.me/wnshs01/22455")),
+    (("🎬 影视目录", "https://t.me/haotianzhaopian_bot?startapp=movies"),),
+    (("昊天机器人助理", "https://t.me/haotianzhaopian_bot"),
+     ("联系昊天", "https://t.me/haotian99988866")),
+)
+LEGACY_SCREENSHOT_MARKUP = (
+    (("外送", "https://t.me/qihaogg01/24437"),
+     ("福利专区", "https://t.me/cryymk"),
+     ("会所", "https://t.me/wnshs01/22455")),
+    (("东南亚大事件（无广告版）", "https://t.me/haotiancm99988866"),),
+    (("昊天机器人助理", "https://t.me/haotianzhaopian_bot"),
+     ("联系昊天", "https://t.me/haotian99988866")),
+)
+
+
 def _desired_markup():
-    return tuple(tuple((text, url) for text, url, _ in row) for row in MOVIE_BUTTON_ROWS)
+    return tuple(tuple((text, url) for text, url, _ in row) for row in movie_button_rows())
+
+
+def _check_pair():
+    label, url, _, _ = check_alert_row()[0]
+    return ((label, url),)
 
 
 def _recognized(markup):
     layout = _layout(markup)
     old = ((("🤖 进入机器人", BOT_URL), ("💬 联系昊天", CONTACT_URL)),)
-    screenshot = tuple(tuple((text, url) for text, url, _, _ in row) for row in BUTTON_ROWS[1:])
-    return layout in ((), old, screenshot, _desired_markup(),
-                      _desired_markup() + (((CHECK_ALERT_LABEL, CHECK_ALERT_URL),),))
+    desired = _desired_markup()
+    check = _check_pair()
+    return layout in ((), old, LEGACY_SCREENSHOT_MARKUP, LEGACY_MOVIE_MARKUP,
+                      LEGACY_MOVIE_MARKUP + (check,), desired, desired + (check,))
 
 
 def _styles_match(markup):
     layout = _layout(markup)
     desired = _desired_markup()
-    if layout not in (desired, desired + (((CHECK_ALERT_LABEL, CHECK_ALERT_URL),),)):
+    check = _check_pair()
+    if layout not in (desired, desired + (check,)):
         return False
-    for row, expected_row in zip(markup.rows, MOVIE_BUTTON_ROWS):
+    for row, expected_row in zip(markup.rows, movie_button_rows()):
         for button, (_, _, color) in zip(row.buttons, expected_row):
             style = getattr(button, "style", None)
             if not style or not getattr(style, f"bg_{color}", False):
                 return False
-    if len(markup.rows) > len(MOVIE_BUTTON_ROWS):
+    if len(markup.rows) > len(movie_button_rows()):
         style = getattr(markup.rows[-1].buttons[0], "style", None)
         if not style or not getattr(style, "bg_primary", False):
             return False
@@ -172,8 +197,11 @@ async def _process(client, cur, conn, jobs):
             _update(cur, conn, message_id, "skipped", "Existing custom buttons require manual review")
         elif _styles_match(message.reply_markup):
             _update(cur, conn, message_id, "done")
-        elif _layout(message.reply_markup) == _desired_markup() + (((CHECK_ALERT_LABEL, CHECK_ALERT_URL),),):
+        elif _layout(message.reply_markup) == _desired_markup() + (_check_pair(),):
             _update(cur, conn, message_id, "skipped", "New navigation style requires manual review")
+        elif _layout(message.reply_markup) not in (
+                (), ((("🤖 进入机器人", BOT_URL), ("💬 联系昊天", CONTACT_URL)),)):
+            _update(cur, conn, message_id, "done")
         else:
             cur.execute("UPDATE movie_navigation_jobs SET status='applying',error=NULL WHERE message_id=%s",
                         (message_id,))

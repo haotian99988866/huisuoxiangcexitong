@@ -49,6 +49,9 @@ class BackfillTests(unittest.TestCase):
         self.assertTrue(backfill._styles_match(markup(movie_buttons())))
         self.assertTrue(backfill._styles_match(markup(movie_buttons(include_check=True))))
         self.assertTrue(backfill._recognized(markup(movie_buttons(include_check=True))))
+        self.assertTrue(backfill._recognized(markup([
+            [Button.url(text, url) for text, url in row] for row in backfill.LEGACY_MOVIE_MARKUP
+        ])))
         self.assertFalse(backfill._recognized(markup([[Button.url("购买", "https://t.me/other")]])))
 
     def test_update_verification_rejects_changed_caption_and_media(self):
@@ -147,6 +150,17 @@ class BackfillDatabaseTests(unittest.IsolatedAsyncioTestCase):
                                              4: "skipped", 5: "skipped"})
             await backfill.run_once()
         self.assertEqual(client.edit_message.await_count, 1)
+
+    async def test_legacy_movie_buttons_are_left_unchanged(self):
+        client = self.client([video(5, buttons=markup([
+            [Button.url(text, url) for text, url in row] for row in backfill.LEGACY_MOVIE_MARKUP
+        ]))])
+        with patch.object(backfill, "_client", return_value=client), \
+                patch.object(backfill, "resolve_channel", new=AsyncMock(return_value=object())), \
+                patch.dict(backfill.os.environ, {"TELEGRAM_BOT_TOKEN": "1:test"}):
+            await backfill.run_once()
+        self.assertEqual(self.status()[5], "done")
+        client.edit_message.assert_not_awaited()
 
     async def test_new_navigation_is_not_rewritten_by_historical_backfill(self):
         client = self.client([video(5, buttons=markup(movie_buttons(include_check=True)))])

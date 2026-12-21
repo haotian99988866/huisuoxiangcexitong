@@ -11,7 +11,8 @@ from telethon import errors, types
 
 from db import get_conn
 from movie_navigation_backfill import _client
-from post_navigation import BUTTON_ROWS
+from link_registry import label as link_label, url as link_url
+from post_navigation import button_rows
 
 logger = logging.getLogger(__name__)
 CHANNELS = {
@@ -25,13 +26,14 @@ CHANNELS = {
     -1004275947981: "gcthTg",
     -1004358728930: "dydsjdm",
 }
-ROWS = (
-    tuple((f"西港{text}" if text in ("外送", "会所") else text, url)
-          for text, url, _, _ in BUTTON_ROWS[1]),
-    (("娱乐导航", "https://t.me/haotianyl99988866"),)
-    + tuple((text, url) for text, url, _, _ in BUTTON_ROWS[2]),
-    tuple((text, url) for text, url, _, _ in BUTTON_ROWS[3]),
-)
+def navigation_rows():
+    rows = button_rows()
+    return (
+        tuple((text, url) for text, url, _, _ in rows[1]),
+        ((link_label("nav.home"), link_url("nav.home")),)
+        + tuple((text, url) for text, url, _, _ in rows[2]),
+        tuple((text, url) for text, url, _, _ in rows[3]),
+    )
 HEADING = "👇 点击下方文字，立即进入"
 TURN_INTERVAL = 3
 
@@ -44,7 +46,7 @@ def footer(offset=0):
     parts = [HEADING, "\n\n"]
     entities = [types.MessageEntityBold(offset, utf16_length(HEADING))]
     offset += utf16_length(HEADING) + 2
-    for row_index, row in enumerate(ROWS):
+    for row_index, row in enumerate(navigation_rows()):
         if row_index:
             parts.append("\n\n")
             offset += 2

@@ -5,6 +5,7 @@ import pymysql
 from telebot import apihelper, types
 
 from admin import get_setting
+from link_registry import label as link_label, url as link_url
 from menu_messages import INVITE_BUTTON, send_tracked
 
 logger = logging.getLogger(__name__)
@@ -119,9 +120,9 @@ def legacy_home_keyboard(user_id=None):
         types.InlineKeyboardButton("服务中心", url=SERVICES_URL),
     )
     keyboard.row(
-        types.InlineKeyboardButton("频道", url=CHANNEL_URL),
+        types.InlineKeyboardButton(link_label("nav.home"), url=link_url("nav.home")),
         types.InlineKeyboardButton("分享好友", url=personal_share_url(user_id)),
-        types.InlineKeyboardButton("联系昊天", url=CONTACT_URL),
+        types.InlineKeyboardButton(link_label("contact.haotian"), url=link_url("contact.haotian")),
     )
     return keyboard
 
@@ -180,9 +181,9 @@ MENU_CATEGORIES = {
         (
             ("我的账户", PERSONAL_URL),
             ("邀请代金券", "callback:coupon:mine"),
-            ("频道", CHANNEL_URL),
+            ("link:nav.home", "link:nav.home"),
             ("分享好友", "share"),
-            ("联系昊天", CONTACT_URL),
+            ("link:contact.haotian", "link:contact.haotian"),
         ),
     ),
 }
@@ -192,6 +193,9 @@ def _menu_button(label, destination, user_id=None):
     if destination.startswith("callback:"):
         return types.InlineKeyboardButton(
             label, callback_data=destination.removeprefix("callback:"))
+    if destination.startswith("link:"):
+        key = destination.removeprefix("link:")
+        return types.InlineKeyboardButton(link_label(key), url=link_url(key))
     url = personal_share_url(user_id) if destination == "share" else destination
     return types.InlineKeyboardButton(label, url=url)
 
@@ -209,7 +213,7 @@ def home_keyboard(user_id=None):
     keyboard.row(types.InlineKeyboardButton("🎁 邀请与优惠券", callback_data="coupon:mine"))
     keyboard.row(
         types.InlineKeyboardButton("📱 打开小程序", url=MINIAPP_URL),
-        types.InlineKeyboardButton("💬 联系昊天", url=CONTACT_URL),
+        types.InlineKeyboardButton(link_label("contact.haotian"), url=link_url("contact.haotian")),
     )
     return keyboard
 
@@ -257,7 +261,7 @@ def sub_keyboard():
     keyboard = types.InlineKeyboardMarkup(row_width=3)
     keyboard.add(
         types.InlineKeyboardButton("会所出勤", url=VENUE_URL),
-        types.InlineKeyboardButton("联系昊天", url=CONTACT_URL),
+        types.InlineKeyboardButton(link_label("contact.haotian"), url=link_url("contact.haotian")),
     )
     return keyboard
 

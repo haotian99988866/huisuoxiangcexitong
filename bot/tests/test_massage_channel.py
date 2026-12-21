@@ -227,8 +227,8 @@ class MassageChannelTests(unittest.TestCase):
     def test_staff_buttons_have_two_rows_and_preserve_links(self):
         rows = massage_channel._staff_markup(61, "121").to_dict()["inline_keyboard"]
         self.assertEqual([[button["text"] for button in row] for row in rows], [
-            ["查看121详细档案", "西港会所导航"],
-            ["昊天机器人助手", "联系昊天"],
+            ["查看121详细档案", "西港导航"],
+            ["昊天机器人", "联系昊天"],
             ["查车 / 查证件"],
         ])
         self.assertEqual(rows[-1][0]["url"], "https://t.me/haotianxp999888666")
@@ -238,8 +238,8 @@ class MassageChannelTests(unittest.TestCase):
     def test_directory_and_attendance_buttons_use_venue_navigation(self):
         rows = massage_channel._directory_markup().to_dict()["inline_keyboard"]
         self.assertEqual([[button["text"] for button in row] for row in rows], [
-            ["东南亚大事件", "外送", "福利专区"],
-            ["返回导航页", "机器人助理", "联系昊天"],
+            ["东南亚大事件", "西港外送", "福利专区"],
+            ["导航首页", "昊天机器人", "联系昊天"],
             ["查车 / 查证件"],
         ])
         self.assertEqual(rows[-1][0]["url"], "https://t.me/haotianxp999888666")

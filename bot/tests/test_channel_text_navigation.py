@@ -34,19 +34,19 @@ class NavigationTests(unittest.TestCase):
         combined = prefix + text
         self.assertEqual(text, "👇 点击下方文字，立即进入\n\n"
                          "西港外送     福利专区     西港会所\n\n"
-                         "娱乐导航     东南亚大事件（无广告版）\n\n"
-                         "昊天机器人助理     联系昊天")
+                         "西港导航     东南亚大事件\n\n"
+                         "昊天机器人     联系昊天")
         self.assertIsInstance(entities[0], types.MessageEntityBold)
         self.assertEqual(entities[0].offset, nav.utf16_length(prefix))
         self.assertEqual(entities[0].length, nav.utf16_length(text.splitlines()[0]))
         links = entities[1:]
         self.assertEqual(len(links), 7)
         encoded = combined.encode("utf-16-le")
-        for entity, (label, url) in zip(links, (item for row in nav.ROWS for item in row)):
+        for entity, (label, url) in zip(links, (item for row in nav.navigation_rows() for item in row)):
             self.assertEqual(encoded[entity.offset * 2:(entity.offset + entity.length) * 2].decode("utf-16-le"), label)
             self.assertEqual(entity.url, url)
-        self.assertEqual(links[0].url, nav.BUTTON_ROWS[1][0][1])
-        self.assertEqual(links[2].url, nav.BUTTON_ROWS[1][2][1])
+        self.assertEqual(links[0].url, nav.button_rows()[1][0][1])
+        self.assertEqual(links[2].url, nav.button_rows()[1][2][1])
         self.assertEqual(links[3].url, "https://t.me/haotianyl99988866")
 
     def test_only_selected_channels_with_text_or_caption_are_accepted(self):

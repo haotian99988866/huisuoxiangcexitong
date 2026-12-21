@@ -15,7 +15,7 @@ from footer import schedule_footer
 from mingxi_complete_attendance import FULL_ROSTER_MARKER
 from post_navigation import add_check_button
 from staff_archive import detail, listing, photo
-from welcome import BOT_URL, CHANNEL_URL as NAVIGATION_CHANNEL_URL, CONTACT_URL
+from link_registry import label as link_label, url as link_url
 
 
 logger = logging.getLogger(__name__)
@@ -102,11 +102,11 @@ def photo_keyboard(member, username, venue_id=4):
             f"查看{member['code']}详细档案",
             url=f"https://t.me/{username}?startapp=staff_{venue_id}_{member['id']}",
         ),
-        types.InlineKeyboardButton("西港会所导航", url=NAVIGATION_CHANNEL_URL),
+        types.InlineKeyboardButton(link_label("nav.home"), url=link_url("nav.home")),
     )
     markup.row(
-        types.InlineKeyboardButton("联系昊天", url=CONTACT_URL),
-        types.InlineKeyboardButton("昊天助手机器人", url=BOT_URL),
+        types.InlineKeyboardButton(link_label("contact.haotian"), url=link_url("contact.haotian")),
+        types.InlineKeyboardButton(link_label("bot.main"), url=link_url("bot.main")),
     )
     return add_check_button(markup)
 
@@ -125,11 +125,11 @@ def navigation_keyboard(page_number, page_count, page_ids, venue_id=4):
         markup.row(*paging)
     markup.row(
         types.InlineKeyboardButton("查看全部人员档案", url=_archive_url(venue_id)),
-        types.InlineKeyboardButton("西港会所导航", url=NAVIGATION_CHANNEL_URL),
+        types.InlineKeyboardButton(link_label("nav.home"), url=link_url("nav.home")),
     )
     markup.row(
-        types.InlineKeyboardButton("联系昊天", url=CONTACT_URL),
-        types.InlineKeyboardButton("昊天助手机器人", url=BOT_URL),
+        types.InlineKeyboardButton(link_label("contact.haotian"), url=link_url("contact.haotian")),
+        types.InlineKeyboardButton(link_label("bot.main"), url=link_url("bot.main")),
     )
     return add_check_button(markup)
 

@@ -12,7 +12,7 @@ import coupon_campaign as campaign
 from db import get_conn
 from menu_messages import send_tracked
 from visit_stats import admin_ids
-from welcome import CONTACT_URL
+from link_registry import label as link_label, url as link_url
 
 logger = logging.getLogger(__name__)
 STATES = {
@@ -96,14 +96,15 @@ def show(bot, chat_id, user_id, page=1, data=None, tracked=False):
     lines.append(f"代金券：{data['voucher_total']}张")
     buttons = []
     if data["enabled"] and not participated and is_member is not True:
-        buttons.append(types.InlineKeyboardButton("加入频道", url="https://t.me/haotianyl99988866"))
+        buttons.append(types.InlineKeyboardButton(link_label("nav.home"), url=link_url("nav.home")))
     if data["enabled"] and (participated or is_member is True):
         buttons.append(types.InlineKeyboardButton("获取邀请链接", callback_data="coupon:link"))
     refresh = "刷新邀请状态" if participated else (
         "我已加入，继续" if is_member is False else "重新核验频道")
     buttons.extend([types.InlineKeyboardButton(refresh, callback_data="coupon:mine"),
                     types.InlineKeyboardButton("查看优惠券", callback_data="coupon:vouchers"),
-                    types.InlineKeyboardButton("联系昊天", url=CONTACT_URL)])
+                    types.InlineKeyboardButton(
+                        link_label("contact.haotian"), url=link_url("contact.haotian"))])
     if data["invite_total"] > 5:
         if page > 1:
             buttons.append(types.InlineKeyboardButton("上一页", callback_data=f"coupon:page:{page - 1}"))

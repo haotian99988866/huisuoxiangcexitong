@@ -13,7 +13,8 @@ from announcements import map_coordinates
 from channel_sync import complete_album, download_post_media, single_instance, split_telegram_text
 from channel_sync_clean import extract_map_urls, is_news_advertisement
 from operations_health import record_worker_failure, record_worker_heartbeat
-from post_navigation import BUTTON_ROWS, DELIVERY_MENU_URL, VENUE_MENU_URL
+from link_registry import url as link_url
+from post_navigation import button_rows
 from service_ingest import ServiceStore
 
 
@@ -29,11 +30,11 @@ MAP_FIRST_REPLY_ID = 0
 
 def navigation_buttons():
     channel_urls = {
-        DELIVERY_MENU_URL: DELIVERY_MENU_URL.rsplit("/", 1)[0],
-        VENUE_MENU_URL: VENUE_MENU_URL.rsplit("/", 1)[0],
+        link_url("delivery.menu"): link_url("delivery.home"),
+        link_url("venue.menu"): link_url("venue.home"),
     }
     return [[Button.url(text, channel_urls.get(url, url), style=style)
-             for text, url, _, style in row] for row in BUTTON_ROWS[1:]]
+             for text, url, _, style in row] for row in button_rows()[1:]]
 
 
 def prepare_navigation(store):
@@ -62,7 +63,7 @@ def queue_navigation(store, source):
 
 
 def navigation_matches(markup):
-    if not markup or len(markup.rows) != len(BUTTON_ROWS) - 1:
+    if not markup or len(markup.rows) != len(button_rows()) - 1:
         return False
     expected = navigation_buttons()
     for row, expected_row in zip(markup.rows, expected):

@@ -9,7 +9,7 @@ from telebot import types
 
 from movies import MOVIE_CHANNEL_ID, TAG_PATTERN, save_movie
 from post_navigation import add_check_button
-from welcome import BOT_URL, CONTACT_URL
+from link_registry import label as link_label, url as link_url
 
 PUBLISH_INTERVAL = 3.5  # 频道每分钟只允许发约 20 条
 CAPTION_LIMIT = 1024
@@ -79,8 +79,8 @@ def build_caption(raw):
 def channel_keyboard():
     keyboard = types.InlineKeyboardMarkup()
     keyboard.row(
-        types.InlineKeyboardButton("🤖 进入机器人", url=BOT_URL),
-        types.InlineKeyboardButton("💬 联系昊天", url=CONTACT_URL),
+        types.InlineKeyboardButton(link_label("bot.main"), url=link_url("bot.main")),
+        types.InlineKeyboardButton(link_label("contact.haotian"), url=link_url("contact.haotian")),
     )
     return add_check_button(keyboard)
 

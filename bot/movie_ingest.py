@@ -19,7 +19,6 @@ from movies import (MOVIE_CHANNEL_USERNAME, DRAMA_CHANNEL_USERNAME, DRAMA_CHANNE
                     ensure_tables, parse_caption, save_movie)
 from movie_navigation import movie_buttons
 from operations_health import ensure_health_table, record_worker_failure, record_worker_heartbeat
-from welcome import BOT_URL, CONTACT_URL
 
 logger = logging.getLogger(__name__)
 SOURCE_ID = 1345733873
@@ -458,11 +457,13 @@ async def process_job(user, bot, source, target, store, job, other_stores=()):
                 raise ValueError("Owned video unavailable or no longer eligible; channel copy retained")
             if index == 0 and not getattr(message, "fwd_from", None):
                 try:
-                    from post_navigation import CHECK_ALERT_LABEL, CHECK_ALERT_URL
+                    from link_registry import label as link_label, url as link_url
+                    from post_navigation import check_alert_row
+                    check_label, check_url, _, check_style = check_alert_row()[0]
                     buttons = ([[
-                        Button.url("🤖 进入机器人", BOT_URL),
-                        Button.url("💬 联系昊天", CONTACT_URL),
-                    ], [Button.url(CHECK_ALERT_LABEL, CHECK_ALERT_URL, style="primary")]]
+                        Button.url(link_label("bot.main"), link_url("bot.main")),
+                        Button.url(link_label("contact.haotian"), link_url("contact.haotian")),
+                    ], [Button.url(check_label, check_url, style=check_style)]]
                         if store.source.short_drama else movie_buttons(include_check=True))
                     await bot.edit_message(target_peer, message.id, buttons=buttons)
                 except errors.MessageNotModifiedError:

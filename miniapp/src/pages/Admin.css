@@ -87,9 +87,33 @@
 .venue-status-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; flex-shrink: 0; }
 .venue-status-admin .admin-confirm { display: grid; gap: 5px; }
 .venue-status-admin .admin-actions { justify-content: flex-end; }
+.admin-console.is-wide { max-width: 1180px; }
+.link-admin { margin-top: 12px; }
+.link-admin > .admin-header h2 { margin: 0; }
+.link-admin-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) 180px; gap: 8px; margin: 12px 0; }
+.link-admin-search, .link-admin-filter { display: block; margin: 0; }
+.link-admin-group { margin-top: 18px; }
+.link-admin-group h3 { margin: 0 0 8px; font-size: 15px; }
+.link-admin-table-wrap { max-width: 100%; overflow: auto; border: 1px solid var(--ink-line); border-radius: 14px; background: var(--ink-reading); }
+.link-admin-table { width: 100%; min-width: 760px; border-collapse: collapse; font-size: 13px; text-align: left; }
+.link-admin-table th, .link-admin-table td { padding: 10px 12px; border-bottom: 1px solid var(--ink-line); vertical-align: top; }
+.link-admin-table th { position: sticky; top: 0; z-index: 1; background: var(--ink-surface); color: var(--ink-muted); font-weight: 600; white-space: nowrap; }
+.link-admin-table tbody tr:last-child > * { border-bottom: 0; }
+.link-admin-table tbody tr.is-child td:first-child { padding-left: 24px; }
+.link-admin-table tbody tr.is-editing { background: #faf5ed; }
+.link-admin-table td:nth-child(1) { min-width: 120px; }
+.link-admin-table td:nth-child(2) { min-width: 220px; }
+.link-admin-table td:nth-child(3) { min-width: 180px; color: var(--ink-muted); }
+.link-admin-table td:nth-child(4) { min-width: 120px; white-space: nowrap; color: var(--ink-muted); }
+.link-admin-table a { color: var(--ink-accent); overflow-wrap: anywhere; }
+.link-admin-table input { margin-top: 0; }
+.link-admin-row-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.link-admin .admin-confirm { display: grid; gap: 8px; }
+.link-admin .admin-actions { justify-content: flex-end; }
 .admin-console .crm-customer-item { border-color: var(--ink-line); border-radius: 14px; padding: 16px; }
 @media (max-width:480px) {
   .admin-console { padding: 12px 14px 32px; }
+  .link-admin-toolbar { grid-template-columns: 1fr; }
   .admin-card { padding: 16px; }
   .admin-tenant-filters { grid-template-columns: 1fr; }
   .admin-tenant-filters > .admin-hint { grid-column: auto; }

@@ -24,7 +24,11 @@ class WelcomeTests(unittest.TestCase):
         self.assertEqual([button.url for button in buttons if button.url],
                          [welcome.MINIAPP_URL, welcome.CONTACT_URL])
         all_destinations = {
-            welcome.SHARE_URL if destination == "share" else destination
+            welcome.SHARE_URL if destination == "share" else (
+                welcome.CHANNEL_URL if destination == "link:nav.home" else (
+                    welcome.CONTACT_URL if destination == "link:contact.haotian" else destination
+                )
+            )
             for _, entries in welcome.MENU_CATEGORIES.values()
             for _, destination in entries
         }

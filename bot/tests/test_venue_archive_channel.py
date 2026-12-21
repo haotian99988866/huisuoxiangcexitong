@@ -110,7 +110,7 @@ class DalangChannelTests(unittest.TestCase):
                 nav_buttons = channel.navigation_keyboard(1, 1, {1: 201}, venue_id).to_dict()
                 nav_url = next(
                     button["url"] for row in nav_buttons["inline_keyboard"] for button in row
-                    if button["text"] == "西港会所导航"
+                    if button["text"] == "西港导航"
                 )
                 self.assertEqual(nav_url, "https://t.me/haotianyl99988866")
 

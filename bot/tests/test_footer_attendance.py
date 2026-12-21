@@ -71,7 +71,7 @@ class FooterAttendanceTests(unittest.TestCase):
 
         self.assertIn("【出勤完整版】", text)
         self.assertIn("当前班次暂无公开出勤人员。", text)
-        self.assertIn("导航频道", text)
+        self.assertIn("西港导航", text)
         self.assertFalse(any("SELECT staff_id,message_id" in call.args[0]
                              for call in cursor.execute.call_args_list))
 
@@ -94,7 +94,7 @@ class FooterAttendanceTests(unittest.TestCase):
                 self.assertEqual([len(row) for row in rows], [3, 3, 1])
                 self.assertEqual(
                     [button["text"] for row in rows for button in row],
-                    ["东南亚大事件", "外送", "福利专区", "返回导航页", "机器人助理", "联系昊天", "查车 / 查证件"],
+                    ["东南亚大事件", "西港外送", "福利专区", "导航首页", "昊天机器人", "联系昊天", "查车 / 查证件"],
                 )
                 self.assertEqual(rows[-1][0]["url"], post_navigation.CHECK_ALERT_URL)
                 self.assertNotIn(
@@ -107,8 +107,8 @@ class FooterAttendanceTests(unittest.TestCase):
             with self.subTest(channel_id=channel_id):
                 rows = footer.footer_keyboard(str(channel_id)).to_dict()["inline_keyboard"]
                 self.assertEqual([[button["text"] for button in row] for row in rows], [
-                    ["东南亚大事件", "会所", "福利专区"],
-                    ["返回导航页", "机器人助理", "联系昊天"],
+                    ["东南亚大事件", "西港会所", "福利专区"],
+                    ["导航首页", "昊天机器人", "联系昊天"],
                     ["查车 / 查证件"],
                 ])
                 self.assertEqual(rows[-1][0]["url"], post_navigation.CHECK_ALERT_URL)
@@ -121,7 +121,7 @@ class FooterAttendanceTests(unittest.TestCase):
         self.assertEqual([len(row) for row in rows], [1, 2, 1])
         self.assertEqual(
             [button["text"] for row in rows for button in row],
-            [footer.FOOTER_BUTTON, footer.BOT_BUTTON, footer.NAV_BUTTON, footer.CONTACT_BUTTON],
+            [footer.FOOTER_BUTTON, "昊天机器人", "西港导航", "联系昊天"],
         )
 
     @patch.object(footer, "staff_listing")

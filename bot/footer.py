@@ -10,7 +10,8 @@ from config.channels import LISTEN_CHANNELS, STAFF_ARCHIVE_VENUES
 from db import get_conn
 from duty_shift import current_shift_window
 from staff_archive import listing as staff_listing
-from welcome import BOT_URL, CHANNEL_URL, CONTACT_URL, MINIAPP_URL
+from link_registry import label as link_label, url as link_url
+from welcome import MINIAPP_URL
 
 logger = logging.getLogger(__name__)
 
@@ -20,15 +21,12 @@ FOOTER_TEXT = (
     "📲 <b>一键查看全西港会所/外送</b>\n"
     "打开小程序，所有会所实时出勤、照片、价格一目了然\n\n"
     "🤖 <b>关注机器人</b>：订阅出勤提醒，名单一更新马上通知你，还能直接留言预约\n\n"
-    "🧭 更多会所、外送，点【导航频道】"
+    "🧭 更多会所、外送，点【西港导航】"
 )
 MAX_FOOTER_ATTENDEES = 90
 COMPLETE_ATTENDANCE_MARKER = "【出勤完整版】"
 COMPLETE_ATTENDANCE_VENUES = {4, 5, 6}
 FOOTER_BUTTON = "🌴 打开小程序，查看全西港"
-BOT_BUTTON = "🤖 进入机器人·订阅提醒"
-NAV_BUTTON = "🧭 导航频道"
-CONTACT_BUTTON = "💬 联系昊天"
 
 CREATE_SQL = """
 CREATE TABLE IF NOT EXISTS bot_footers (
@@ -89,10 +87,11 @@ def footer_keyboard(channel_id=None):
     keyboard = types.InlineKeyboardMarkup()
     keyboard.add(types.InlineKeyboardButton(FOOTER_BUTTON, url=MINIAPP_URL))
     keyboard.row(
-        types.InlineKeyboardButton(BOT_BUTTON, url=BOT_URL),
-        types.InlineKeyboardButton(NAV_BUTTON, url=CHANNEL_URL),
+        types.InlineKeyboardButton(link_label("bot.main"), url=link_url("bot.main")),
+        types.InlineKeyboardButton(link_label("nav.home"), url=link_url("nav.home")),
     )
-    keyboard.add(types.InlineKeyboardButton(CONTACT_BUTTON, url=CONTACT_URL))
+    keyboard.add(types.InlineKeyboardButton(
+        link_label("contact.haotian"), url=link_url("contact.haotian")))
     return keyboard
 
 
@@ -208,10 +207,12 @@ def _complete_attendance_text(venue_id):
         page_url = f"https://t.me/{venue['channel_name']}/{page['message_id']}"
         lines.append(
             f'导航  <a href="{escape(page_url, quote=True)}">【人员全部名单】</a>'
-            f'  ·  <a href="{escape(CHANNEL_URL, quote=True)}">【导航频道】</a>'
+            f'  ·  <a href="{escape(link_url("nav.home"), quote=True)}">【{link_label("nav.home")}】</a>'
         )
     else:
-        lines.append(f'导航  <a href="{escape(CHANNEL_URL, quote=True)}">【导航频道】</a>')
+        lines.append(
+            f'导航  <a href="{escape(link_url("nav.home"), quote=True)}">【{link_label("nav.home")}】</a>'
+        )
     return "\n".join(lines)
 
 

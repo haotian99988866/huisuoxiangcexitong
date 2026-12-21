@@ -6,6 +6,7 @@ import time
 from telebot import apihelper, types
 
 from db import get_conn
+from link_registry import label as link_label, url as link_url
 
 logger = logging.getLogger(__name__)
 CONTACT_URL = "https://t.me/haotian99988866"
@@ -54,7 +55,8 @@ def deliver_once(bot):
             cur.execute("UPDATE review_notifications SET status='sending' WHERE event_key=%s", (row["event_key"],))
         conn.commit()
         keyboard = types.InlineKeyboardMarkup()
-        keyboard.add(types.InlineKeyboardButton("有疑问，联系管理员昊天", url=CONTACT_URL))
+        keyboard.add(types.InlineKeyboardButton(
+            link_label("contact.haotian"), url=link_url("contact.haotian")))
         status, error_code = "sent", None
         try:
             bot.send_message(row["user_id"], row["body"], reply_markup=keyboard, parse_mode=None)

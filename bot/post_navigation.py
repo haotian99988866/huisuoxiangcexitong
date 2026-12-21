@@ -9,6 +9,7 @@ from telebot import apihelper, types, util
 
 from config.channels import LISTEN_CHANNELS
 from db import get_conn
+from link_registry import label as link_label, url as link_url
 from mingxi_channel_album import MINGXI_CHANNEL_ID
 from visit_stats import admin_ids
 
@@ -37,70 +38,45 @@ VENUE_MENU_URL = "https://t.me/wnshs01/22455"
 DELIVERY_MENU_URL = "https://t.me/qihaogg01/24437"
 CHECK_ALERT_LABEL = "查车 / 查证件"
 CHECK_ALERT_URL = "https://t.me/haotianxp999888666"
-CHECK_ALERT_ROW = ((CHECK_ALERT_LABEL, CHECK_ALERT_URL, "", "primary"),)
-NEWS_TEXT = "外送 · 福利专区 · 会所 · 导航首页 · 昊天机器人 · 联系昊天"
-NEWS_BUTTON_ROWS = (
-    (("外送", DELIVERY_MENU_URL, "", "success"),
-     ("福利专区", "https://t.me/cryymk", "", "primary"),
-     ("会所", VENUE_MENU_URL, "", "success")),
-    (("导航首页", "https://t.me/haotianyl99988866/14548", "", "primary"),
-     ("昊天机器人", "https://t.me/haotianzhaopian_bot", "", "success"),
-     ("联系昊天", "https://t.me/haotian99988866", "", "primary")),
-)
-NEWS_BUTTONS = tuple((text, url) for row in (*NEWS_BUTTON_ROWS, CHECK_ALERT_ROW) for text, url, _, _ in row)
 VENUE_MENU_TEXT = "🏨 会所导航\n选择下方入口直达频道"
 DELIVERY_MENU_TEXT = "🛵 外送导航\n选择下方入口"
-VENUE_BUTTON_ROWS = (
-    (("名玺按摩", "https://t.me/nhlg01", "", "success"),
-     ("名玺选妃", "https://t.me/mingxi03", "", "success"),
-     ("名玺KTV", "https://t.me/sbhui01", "", "success")),
-    (("大浪会所", "https://t.me/dlts02", "", "success"),
-     ("帝豪会所", "https://t.me/dihao02", "", "success"),
-     ("五象会所", "https://t.me/haotianydl99988866", "", "success")),
-    (("东南亚大事件", "https://t.me/haotiancm99988866", "", "primary"),
-     ("外送", DELIVERY_MENU_URL, "", "success"),
-     ("福利专区", "https://t.me/cryymk", "", "primary")),
-    (("返回导航页", "https://t.me/haotianyl99988866/14548", "", "primary"),
-     ("机器人助理", "https://t.me/haotianzhaopian_bot", "", "primary"),
-     ("联系昊天", "https://t.me/haotian99988866", "", "primary")),
+NEWS_LAYOUT = (
+    (("delivery.menu", "", "success"), ("welfare", "", "primary"), ("venue.menu", "", "success")),
+    (("nav.page", "", "primary"), ("bot.main", "", "success"), ("contact.haotian", "", "primary")),
 )
-VENUE_SUBCHANNEL_BUTTON_ROWS = VENUE_BUTTON_ROWS[2:]
-DELIVERY_BUTTON_ROWS = (
-    (("170", "https://t.me/haotianws99988866", "🚘", "primary"),
-     ("180", "https://t.me/haotiantk99988866", "🚘", "primary"),
-     ("160", "https://t.me/jinb201", "🚘", "primary")),
-    (("东南亚大事件", "https://t.me/haotiancm99988866", "", "primary"),
-     ("会所", VENUE_MENU_URL, "", "success"),
-     ("福利专区", "https://t.me/cryymk", "", "primary")),
-    (("返回导航页", "https://t.me/haotianyl99988866/14548", "", "primary"),
-     ("机器人助理", "https://t.me/haotianzhaopian_bot", "", "primary"),
-     ("联系昊天", "https://t.me/haotian99988866", "", "primary")),
+VENUE_LAYOUT = (
+    (("venue.mingxi.massage", "", "success"), ("venue.mingxi.pick", "", "success"),
+     ("venue.mingxi.ktv", "", "success")),
+    (("venue.dalang", "", "success"), ("venue.dihao", "", "success"), ("venue.wuxiang", "", "success")),
+    (("news", "", "primary"), ("delivery.menu", "", "success"), ("welfare", "", "primary")),
+    (("nav.page", "", "primary"), ("bot.main", "", "primary"), ("contact.haotian", "", "primary")),
 )
-CHANNEL_NAVIGATION_BUTTON_ROWS = (
-    (("外送", DELIVERY_MENU_URL, "", "success"),
-     ("福利专区", "https://t.me/cryymk", "", "primary"),
-     ("会所", VENUE_MENU_URL, "", "success")),
-    (("东南亚大事件", "https://t.me/haotiancm99988866", "", "primary"),
-     ("导航首页", "https://t.me/haotianyl99988866/14548", "", "primary")),
-    (("昊天机器人助手", "https://t.me/haotianzhaopian_bot", "", "primary"),
-     ("联系昊天", "https://t.me/haotian99988866", "", "primary")),
+DELIVERY_LAYOUT = (
+    (("delivery.170", "🚘", "primary"), ("delivery.180", "🚘", "primary"),
+     ("delivery.160", "🚘", "primary")),
+    (("news", "", "primary"), ("venue.menu", "", "success"), ("welfare", "", "primary")),
+    (("nav.page", "", "primary"), ("bot.main", "", "primary"), ("contact.haotian", "", "primary")),
 )
-WELFARE_BUTTON_ROWS = (
-    (("Ai动漫小说", "https://t.me/htwssp"),
-     ("音乐收藏", "https://t.me/haotiandkhy99988866")),
-    (("电影|电视剧|动漫|动漫|综艺", "https://t.me/haotianyingyuan"),),
-    (("日本高清AV", "https://t.me/rhgqTg"),
-     ("欧美高清AV", "https://t.me/omgqTg"),
-     ("韩国三级", "https://t.me/hgsjtg")),
-    (("国产AV", "https://t.me/gcceTg"),
-     ("国产视频", "https://t.me/haotianyl299988866"),
-     ("国产三级片", "https://t.me/gcsjht")),
-    (("模特私拍", "https://t.me/jpmtTG"),
-     ("会所探花", "https://t.me/gcthTg"),
-     ("网红主播大秀", "https://t.me/dydsjdm")),
-    (("综合大事件和西港外送", "https://t.me/haotiancm99988866"),),
-    (("西港娱乐导航", "http://t.me/haotianyl99988866"),),
-    (("联系昊天", "http://t.me/haotian99988866y"),),
+CHANNEL_NAVIGATION_LAYOUT = (
+    (("delivery.menu", "", "success"), ("welfare", "", "primary"), ("venue.menu", "", "success")),
+    (("news", "", "primary"), ("nav.page", "", "primary")),
+    (("bot.main", "", "primary"), ("contact.haotian", "", "primary")),
+)
+WELFARE_LAYOUT = (
+    (("welfare.ai",), ("welfare.music",)),
+    (("welfare.movies",),),
+    (("welfare.jp",), ("welfare.us",), ("welfare.kr",)),
+    (("welfare.cn",), ("welfare.cn.video",), ("welfare.cn.level3",)),
+    (("welfare.model",), ("welfare.explore",), ("welfare.anchor",)),
+    (("news",),),
+    (("nav.home",),),
+    (("contact.haotian",),),
+)
+MAIN_LAYOUT = (
+    (("activity", "", "primary"), ("feedback", "", "primary")),
+    (("delivery.menu", "", "success"), ("welfare", "", "primary"), ("venue.menu", "", "success")),
+    (("news", "", "primary"),),
+    (("bot.main", "", "primary"), ("contact.haotian", "", "primary")),
 )
 AUTO_NAVIGATION_CHANNEL_IDS = frozenset((
     ACTIVITY_CHANNEL_ID, FEEDBACK_CHANNEL_ID, VENUE_CHANNEL_ID, DELIVERY_CHANNEL_ID,
@@ -110,16 +86,50 @@ AUTO_NAVIGATION_CHANNEL_IDS = frozenset((
 ))
 NAVIGATION_TEXT = "西港生活服务导航\n会所 · 外送 · 资讯 · 影音，选择下方入口"
 ALBUM_QUIET_SECONDS = 20
-BUTTON_ROWS = (
-    (("活动", "https://t.me/haotianhd99988866", "", "primary"),
-     ("服务反馈", "https://t.me/+zuAAQWyth-xmN2Q1", "", "primary")),
-    (("外送", DELIVERY_MENU_URL, "", "success"),
-     ("福利专区", "https://t.me/cryymk", "", "primary"),
-     ("会所", VENUE_MENU_URL, "", "success")),
-    (("东南亚大事件（无广告版）", "https://t.me/haotiancm99988866", "", "primary"),),
-    (("昊天机器人助理", "https://t.me/haotianzhaopian_bot", "", "primary"),
-     ("联系昊天", "https://t.me/haotian99988866", "", "primary")),
-)
+
+
+def _resolved_row(layout_row):
+    return tuple(
+        (link_label(key), link_url(key), icon, style)
+        for key, icon, style in layout_row
+    )
+
+
+def button_rows():
+    return tuple(_resolved_row(row) for row in MAIN_LAYOUT)
+
+
+def news_button_rows():
+    return tuple(_resolved_row(row) for row in NEWS_LAYOUT)
+
+
+def venue_button_rows():
+    return tuple(_resolved_row(row) for row in VENUE_LAYOUT)
+
+
+def delivery_button_rows():
+    return tuple(_resolved_row(row) for row in DELIVERY_LAYOUT)
+
+
+def channel_navigation_button_rows():
+    return tuple(_resolved_row(row) for row in CHANNEL_NAVIGATION_LAYOUT)
+
+
+def welfare_button_rows():
+    return tuple(
+        tuple((link_label(key), link_url(key)) for (key,) in row)
+        for row in WELFARE_LAYOUT
+    )
+
+
+def check_alert_row():
+    return ((link_label("check"), link_url("check"), "", "primary"),)
+
+
+def news_text():
+    return " · ".join(link_label(key) for key in (
+        "delivery.menu", "welfare", "venue.menu", "nav.page", "bot.main", "contact.haotian",
+    ))
 
 
 def _button(text, url, icon, style):
@@ -135,47 +145,72 @@ def _keyboard(rows, row_width=2):
 
 
 def add_check_button(markup):
-    markup.row(_button(*CHECK_ALERT_ROW[0]))
+    markup.row(_button(*check_alert_row()[0]))
     return markup
 
 
 def keyboard(include_check=False):
-    markup = _keyboard(BUTTON_ROWS, row_width=3)
+    markup = _keyboard(button_rows(), row_width=3)
     return add_check_button(markup) if include_check else markup
 
 
 def news_keyboard():
     markup = types.InlineKeyboardMarkup(row_width=3)
-    for row in NEWS_BUTTON_ROWS:
+    for row in news_button_rows():
         markup.row(*(_button(text, url, icon, style) for text, url, icon, style in row))
     return add_check_button(markup)
 
 
 def venue_keyboard():
-    return add_check_button(_keyboard(VENUE_BUTTON_ROWS))
+    return add_check_button(_keyboard(venue_button_rows()))
 
 
 def venue_subchannel_keyboard():
-    return add_check_button(_keyboard(VENUE_SUBCHANNEL_BUTTON_ROWS, row_width=3))
+    return add_check_button(_keyboard(venue_button_rows()[2:], row_width=3))
 
 
 def delivery_keyboard():
-    return add_check_button(_keyboard(DELIVERY_BUTTON_ROWS))
+    return add_check_button(_keyboard(delivery_button_rows()))
 
 
 def delivery_subchannel_keyboard():
-    return add_check_button(_keyboard(DELIVERY_BUTTON_ROWS[1:], row_width=3))
+    return add_check_button(_keyboard(delivery_button_rows()[1:], row_width=3))
 
 
 def channel_navigation_keyboard():
-    return add_check_button(_keyboard(CHANNEL_NAVIGATION_BUTTON_ROWS, row_width=3))
+    return add_check_button(_keyboard(channel_navigation_button_rows(), row_width=3))
 
 
 def welfare_keyboard():
     markup = types.InlineKeyboardMarkup(row_width=3)
-    for row in WELFARE_BUTTON_ROWS:
+    for row in welfare_button_rows():
         markup.row(*(types.InlineKeyboardButton(text, url=url) for text, url in row))
     return add_check_button(markup)
+
+
+def __getattr__(name):
+    if name == "BUTTON_ROWS":
+        return button_rows()
+    if name == "NEWS_BUTTON_ROWS":
+        return news_button_rows()
+    if name == "NEWS_BUTTONS":
+        return tuple((text, url) for row in (*news_button_rows(), check_alert_row())
+                     for text, url, _, _ in row)
+    if name == "NEWS_TEXT":
+        return news_text()
+    if name == "CHECK_ALERT_ROW":
+        return check_alert_row()
+    if name == "VENUE_BUTTON_ROWS":
+        return venue_button_rows()
+    if name == "VENUE_SUBCHANNEL_BUTTON_ROWS":
+        return venue_button_rows()[2:]
+    if name == "DELIVERY_BUTTON_ROWS":
+        return delivery_button_rows()
+    if name == "CHANNEL_NAVIGATION_BUTTON_ROWS":
+        return channel_navigation_button_rows()
+    if name == "WELFARE_BUTTON_ROWS":
+        return welfare_button_rows()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def auto_navigation_keyboard(chat_id):
@@ -451,7 +486,7 @@ def deliver(bot, row):
     album = (row["chat_id"] in (CHANNEL_ID, FEEDBACK_CHANNEL_ID)
              and row["post_key"].startswith("album:"))
     captions = None
-    text = NEWS_TEXT if news else NAVIGATION_TEXT
+    text = news_text() if news else NAVIGATION_TEXT
     if album:
         if row.get("caption_changed"):
             update(row, "failed", "Album caption changed during previous attempt; inspect before publishing")

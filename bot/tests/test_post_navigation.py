@@ -31,9 +31,9 @@ class NavigationTests(unittest.TestCase):
         self.assertEqual(sum(len(row) for row in rows), 8)
         self.assertEqual([len(row) for row in rows], [2, 3, 1, 2])
         self.assertEqual([button["text"] for button in rows[0]], ["活动", "服务反馈"])
-        self.assertEqual([button["text"] for button in rows[1]], ["外送", "福利专区", "会所"])
-        self.assertEqual([button["text"] for button in rows[2]], ["东南亚大事件（无广告版）"])
-        self.assertEqual([button["text"] for button in rows[3]], ["昊天机器人助理", "联系昊天"])
+        self.assertEqual([button["text"] for button in rows[1]], ["西港外送", "福利专区", "西港会所"])
+        self.assertEqual([button["text"] for button in rows[2]], ["东南亚大事件"])
+        self.assertEqual([button["text"] for button in rows[3]], ["昊天机器人", "联系昊天"])
         self.assertTrue(all(not any(char in button["text"] for char in "🎉🏨🛵🎬📣💬👤🤖")
                             for row in rows for button in row))
         self.assertEqual([button["url"] for button in rows[0]],
@@ -63,8 +63,8 @@ class NavigationTests(unittest.TestCase):
         self.assertEqual([button["text"] for row in venue_rows for button in row],
                          ["名玺按摩", "名玺选妃", "名玺KTV",
                           "大浪会所", "帝豪会所", "五象会所",
-                          "东南亚大事件", "外送", "福利专区",
-                          "返回导航页", "机器人助理", "联系昊天"])
+                          "东南亚大事件", "西港外送", "福利专区",
+                          "导航首页", "昊天机器人", "联系昊天"])
         self.assertEqual([button["url"] for row in venue_rows for button in row],
                          ["https://t.me/nhlg01", "https://t.me/mingxi03", "https://t.me/sbhui01",
                           "https://t.me/dlts02", "https://t.me/dihao02", "https://t.me/haotianydl99988866",
@@ -79,8 +79,8 @@ class NavigationTests(unittest.TestCase):
         delivery_rows = without_check(self, navigation.delivery_keyboard().to_dict()["inline_keyboard"])
         self.assertEqual([len(row) for row in delivery_rows], [3, 3, 3])
         self.assertEqual([button["text"] for row in delivery_rows for button in row],
-                         ["🚘 170", "🚘 180", "🚘 160", "东南亚大事件", "会所",
-                          "福利专区", "返回导航页", "机器人助理", "联系昊天"])
+                         ["🚘 170", "🚘 180", "🚘 160", "东南亚大事件", "西港会所",
+                          "福利专区", "导航首页", "昊天机器人", "联系昊天"])
         self.assertEqual([button["url"] for row in delivery_rows for button in row],
                          ["https://t.me/haotianws99988866", "https://t.me/haotiantk99988866",
                           "https://t.me/jinb201", "https://t.me/haotiancm99988866",
@@ -97,8 +97,8 @@ class NavigationTests(unittest.TestCase):
         rows = without_check(self, navigation.channel_navigation_keyboard().to_dict()["inline_keyboard"])
         self.assertEqual([len(row) for row in rows], [3, 2, 2])
         self.assertEqual([button["text"] for row in rows for button in row],
-                         ["外送", "福利专区", "会所", "东南亚大事件",
-                          "导航首页", "昊天机器人助手", "联系昊天"])
+                         ["西港外送", "福利专区", "西港会所", "东南亚大事件",
+                          "导航首页", "昊天机器人", "联系昊天"])
         self.assertEqual([button["url"] for row in rows for button in row],
                          [navigation.DELIVERY_MENU_URL, "https://t.me/cryymk", navigation.VENUE_MENU_URL,
                           "https://t.me/haotiancm99988866", "https://t.me/haotianyl99988866/14548",
@@ -122,8 +122,8 @@ class NavigationTests(unittest.TestCase):
         })
         venue_subchannel_rows = without_check(self, navigation.venue_subchannel_keyboard().to_dict()["inline_keyboard"])
         self.assertEqual([[button["text"] for button in row] for row in venue_subchannel_rows], [
-            ["东南亚大事件", "外送", "福利专区"],
-            ["返回导航页", "机器人助理", "联系昊天"],
+            ["东南亚大事件", "西港外送", "福利专区"],
+            ["导航首页", "昊天机器人", "联系昊天"],
         ])
         self.assertEqual([[button["url"] for button in row] for row in venue_subchannel_rows], [
             ["https://t.me/haotiancm99988866", navigation.DELIVERY_MENU_URL, "https://t.me/cryymk"],
@@ -136,8 +136,8 @@ class NavigationTests(unittest.TestCase):
         ])
         subchannel_rows = without_check(self, navigation.delivery_subchannel_keyboard().to_dict()["inline_keyboard"])
         self.assertEqual([[button["text"] for button in row] for row in subchannel_rows], [
-            ["东南亚大事件", "会所", "福利专区"],
-            ["返回导航页", "机器人助理", "联系昊天"],
+            ["东南亚大事件", "西港会所", "福利专区"],
+            ["导航首页", "昊天机器人", "联系昊天"],
         ])
         self.assertEqual([[button["url"] for button in row] for row in subchannel_rows], [
             ["https://t.me/haotiancm99988866", navigation.VENUE_MENU_URL, "https://t.me/cryymk"],
@@ -156,8 +156,8 @@ class NavigationTests(unittest.TestCase):
             ["日本高清AV", "欧美高清AV", "韩国三级"],
             ["国产AV", "国产视频", "国产三级片"],
             ["模特私拍", "会所探花", "网红主播大秀"],
-            ["综合大事件和西港外送"],
-            ["西港娱乐导航"],
+            ["东南亚大事件"],
+            ["西港导航"],
             ["联系昊天"],
         ])
         self.assertEqual([[button["url"] for button in row] for row in rows], [
@@ -167,8 +167,8 @@ class NavigationTests(unittest.TestCase):
             ["https://t.me/gcceTg", "https://t.me/haotianyl299988866", "https://t.me/gcsjht"],
             ["https://t.me/jpmtTG", "https://t.me/gcthTg", "https://t.me/dydsjdm"],
             ["https://t.me/haotiancm99988866"],
-            ["http://t.me/haotianyl99988866"],
-            ["http://t.me/haotian99988866y"],
+            ["https://t.me/haotianyl99988866"],
+            ["https://t.me/haotian99988866"],
         ])
         self.assertEqual(navigation.auto_navigation_keyboard(navigation.WELFARE_CHANNEL_ID).to_dict(),
                          navigation.welfare_keyboard().to_dict())
@@ -177,7 +177,7 @@ class NavigationTests(unittest.TestCase):
         all_rows = navigation.news_keyboard().to_dict()["inline_keyboard"]
         rows = without_check(self, all_rows)
         self.assertEqual([[button["text"] for button in row] for row in rows], [
-            ["外送", "福利专区", "会所"],
+            ["西港外送", "福利专区", "西港会所"],
             ["导航首页", "昊天机器人", "联系昊天"],
         ])
         self.assertEqual([[button["style"] for button in row] for row in rows], [
@@ -528,7 +528,7 @@ class NavigationQueueTests(unittest.TestCase):
         navigation.deliver(bot, jobs[1])
         rows = bot.edit_message_reply_markup.call_args.kwargs["reply_markup"].to_dict()["inline_keyboard"]
         self.assertEqual([[button["text"] for button in row] for row in without_check(self, rows)], [
-            ["外送", "福利专区", "会所"],
+            ["西港外送", "福利专区", "西港会所"],
             ["导航首页", "昊天机器人", "联系昊天"],
         ])
         bot.send_message.assert_not_called()

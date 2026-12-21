@@ -304,10 +304,10 @@ class MingxiCompleteAttendanceTests(unittest.TestCase):
             publish_complete_attendance(bot, channel, f"{COMPLETE_MARKER}\nok")
         bot.send_message.assert_called_once()
         markup = bot.send_message.call_args.kwargs["reply_markup"].to_dict()["inline_keyboard"]
-        self.assertEqual([len(row) for row in markup], [3, 3])
+        self.assertEqual([len(row) for row in markup], [3, 3, 1])
         self.assertEqual(
             [button["text"] for row in markup for button in row],
-            ["东南亚大事件", "外送", "福利专区", "返回导航页", "机器人助理", "联系昊天"],
+            ["东南亚大事件", "西港外送", "福利专区", "导航首页", "昊天机器人", "联系昊天", "查车 / 查证件"],
         )
         bot.delete_message.assert_called_once_with(int(channel), 10001)
         bot.unpin_chat_message.assert_called_once_with(

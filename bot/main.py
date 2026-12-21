@@ -1656,6 +1656,8 @@ if __name__ == "__main__":
     check_alerts.ensure_tables()
     check_alert_subscription.ensure_tables()
     check_alert_subscription.start_worker(bot)
+    from link_registry import ensure_tables as ensure_link_tables
+    ensure_link_tables()
     post_navigation.start_worker(bot)
     channel_text_navigation.start_worker()
     menu_messages.ensure_tables()

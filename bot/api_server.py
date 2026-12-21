@@ -624,6 +624,7 @@ def webhook():
                   "admin_venue_recommendations", "admin_venue_recommendation_image", "admin_venue_recommendation_save",
                   "admin_operations_health",
                   "admin_venue_status", "admin_venue_status_save",
+                  "admin_links", "admin_link_save",
                   "admin_channel_publish_drafts", "admin_channel_publish_create",
                   "admin_channel_publish_upload", "admin_channel_publish_confirm", "admin_channel_publish_jobs",
                   "admin_channel_publish_save", "admin_channel_publish_remove", "admin_channel_publish_preview",
@@ -840,6 +841,18 @@ def webhook():
                 try:
                     result = venue_status_overview(user["id"]) if action == "admin_venue_status" else (
                         venue_status_save(data, user["id"])
+                    )
+                    response = jsonify(result)
+                    response.headers["Cache-Control"] = "private, no-store"
+                    return response
+                except RecordConflict as exc:
+                    return jsonify({"error": str(exc)}), 409
+            if action in {"admin_links", "admin_link_save"}:
+                from link_registry import overview as link_overview, save as link_save
+                from customer_records import RecordConflict
+                try:
+                    result = link_overview(user["id"]) if action == "admin_links" else (
+                        link_save(data, user["id"])
                     )
                     response = jsonify(result)
                     response.headers["Cache-Control"] = "private, no-store"
@@ -1833,6 +1846,8 @@ if __name__ == "__main__":
     ensure_finance_tables()
     from price_catalog import ensure_tables as ensure_price_catalog
     ensure_price_catalog()
+    from link_registry import ensure_tables as ensure_link_tables
+    ensure_link_tables()
     host = os.getenv("API_HOST", "127.0.0.1")
     port = int(os.getenv("API_PORT", 8000))
     logger.info("Starting API server on %s:%s", host, port)

@@ -23,7 +23,7 @@ from db import get_conn
 from mingxi_channel_album import MINGXI_CHANNEL_ID
 from price_catalog import read_catalog
 from venue_pricing import PRICES, staff_group_name
-from welcome import BOT_URL, CHANNEL_URL, CONTACT_URL
+from link_registry import label as link_label, url as link_url
 
 INTERVAL = 5
 
@@ -61,9 +61,9 @@ def keyboard(row, username):
     url = (f"https://t.me/{username}?startapp=staff_2_{row['staff_id']}"
            if row["exact_photo"] else "https://app.haotianzhushou.com/?module=venue&venue=2&album=1")
     markup.row(types.InlineKeyboardButton("查看人员档案", url=url),
-               types.InlineKeyboardButton("西港会所导航", url=CHANNEL_URL))
-    markup.row(types.InlineKeyboardButton("联系昊天", url=CONTACT_URL),
-               types.InlineKeyboardButton("昊天助手机器人", url=BOT_URL))
+               types.InlineKeyboardButton(link_label("nav.home"), url=link_url("nav.home")))
+    markup.row(types.InlineKeyboardButton(link_label("contact.haotian"), url=link_url("contact.haotian")),
+               types.InlineKeyboardButton(link_label("bot.main"), url=link_url("bot.main")))
     return markup
 
 

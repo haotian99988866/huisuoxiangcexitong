@@ -1,22 +1,40 @@
 """Movie-channel navigation buttons shared by new posts and historical updates."""
 from telethon import Button
 
-from post_navigation import CHECK_ALERT_LABEL, CHECK_ALERT_URL, DELIVERY_MENU_URL, VENUE_MENU_URL
-from welcome import BOT_URL, CONTACT_URL, MOVIES_URL
+from link_registry import label as link_label, url as link_url
+from post_navigation import check_alert_row
+from welcome import MOVIES_URL
 
-MOVIE_BUTTON_ROWS = (
-    (("外送", DELIVERY_MENU_URL, "success"),
-     ("福利专区", "https://t.me/cryymk", "primary"),
-     ("会所", VENUE_MENU_URL, "success")),
-    (("🎬 影视目录", MOVIES_URL, "primary"),),
-    (("昊天机器人助理", BOT_URL, "primary"),
-     ("联系昊天", CONTACT_URL, "primary")),
+MOVIE_LAYOUT = (
+    (("delivery.menu", "success"), ("welfare", "primary"), ("venue.menu", "success")),
+    (("movies", "primary"),),
+    (("bot.main", "primary"), ("contact.haotian", "primary")),
 )
+
+
+def movie_button_rows():
+    rows = []
+    for row in MOVIE_LAYOUT:
+        built = []
+        for key, style in row:
+            if key == "movies":
+                built.append(("🎬 影视目录", MOVIES_URL, style))
+            else:
+                built.append((link_label(key), link_url(key), style))
+        rows.append(tuple(built))
+    return tuple(rows)
 
 
 def movie_buttons(include_check=False):
     rows = [[Button.url(text, url, style=style) for text, url, style in row]
-            for row in MOVIE_BUTTON_ROWS]
+            for row in movie_button_rows()]
     if include_check:
-        rows.append([Button.url(CHECK_ALERT_LABEL, CHECK_ALERT_URL, style="primary")])
+        label, url, _, style = check_alert_row()[0]
+        rows.append([Button.url(label, url, style=style)])
     return rows
+
+
+def __getattr__(name):
+    if name == "MOVIE_BUTTON_ROWS":
+        return movie_button_rows()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

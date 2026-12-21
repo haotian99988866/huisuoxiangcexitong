@@ -17,7 +17,17 @@
       tg.expand()
       // 7.0+ 支持关闭下滑关闭手势，避免滑动内容时误关闭；8.0+ 支持真正全屏
       if (tg.isVersionAtLeast && tg.isVersionAtLeast('7.7')) tg.disableVerticalSwipes()
-      if (tg.isVersionAtLeast && tg.isVersionAtLeast('8.0') && tg.requestFullscreen && !tg.isFullscreen) {
+      var platform = String(tg.platform || '').toLowerCase()
+      var pointerFine = window.matchMedia && window.matchMedia('(pointer: fine)').matches
+      var wide = window.matchMedia && window.matchMedia('(min-width: 900px)').matches
+      var desktop = platform === 'tdesktop' || platform === 'macos'
+        || ((platform === 'web' || platform === 'weba') && (pointerFine || wide))
+        || (!tg.initData && pointerFine)
+      if (desktop) {
+        if (tg.isFullscreen && tg.exitFullscreen) {
+          try { tg.exitFullscreen() } catch (e) {}
+        }
+      } else if (tg.isVersionAtLeast && tg.isVersionAtLeast('8.0') && tg.requestFullscreen && !tg.isFullscreen) {
         try { tg.requestFullscreen() } catch (e) {}
       }
     })()

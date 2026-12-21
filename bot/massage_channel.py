@@ -14,6 +14,7 @@ from telebot.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 from db import get_conn
 from duty_shift import current_shift_window
+from link_registry import label as link_label, url as link_url
 from post_navigation import venue_subchannel_keyboard
 from price_catalog import format_price
 
@@ -463,14 +464,11 @@ def _staff_markup(staff_id, code):
             f"查看{code}详细档案",
             url=f"https://t.me/haotianzhaopian_bot?startapp=staff_1_{staff_id}",
         ),
-        InlineKeyboardButton(
-            "西港会所导航",
-            url="https://t.me/haotianyl99988866",
-        ),
+        InlineKeyboardButton(link_label("nav.home"), url=link_url("nav.home")),
     )
     markup.row(
-        InlineKeyboardButton("昊天机器人助手", url="https://t.me/haotianzhaopian_bot"),
-        InlineKeyboardButton("联系昊天", url="https://t.me/haotian99988866"),
+        InlineKeyboardButton(link_label("bot.main"), url=link_url("bot.main")),
+        InlineKeyboardButton(link_label("contact.haotian"), url=link_url("contact.haotian")),
     )
     return add_check_button(markup)
 
