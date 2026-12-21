@@ -57,6 +57,26 @@ class NavigationTests(unittest.TestCase):
                     "https://t.me/jinb201"):
             self.assertNotIn(url, urls)
 
+    def test_channel_keyboard_uses_first_level_menu(self):
+        rows = navigation.channel_keyboard().to_dict()["inline_keyboard"]
+        self.assertEqual([len(row) for row in rows], [2, 3, 3])
+        self.assertEqual([button["text"] for button in rows[0]], ["推荐服务", "昊天西港信息服务"])
+        self.assertEqual([button["text"] for button in rows[1]], ["西港外送", "西港会所", "金边外送"])
+        self.assertEqual([button["text"] for button in rows[2]], ["小程序", "吉隆坡外送", "联系昊天"])
+        self.assertEqual([button["style"] for button in rows[0]], ["primary", "primary"])
+        self.assertEqual([button["style"] for button in rows[1]], ["danger", "danger", "danger"])
+        self.assertEqual([button["style"] for button in rows[2]], ["success", "danger", "success"])
+        self.assertEqual([button["url"] for button in rows[0]],
+                         ["https://t.me/+zuAAQWyth-xmN2Q1", "https://t.me/haotianjinbian99988866"])
+        self.assertEqual([button["url"] for button in rows[1]],
+                         ["https://t.me/qihaogg01", "https://t.me/wnshs01", "https://t.me/haotianfl99988866"])
+        self.assertEqual([button["url"] for button in rows[2]],
+                         ["https://t.me/haotianzhaopian_bot?startapp=venue",
+                          "https://t.me/haotianhd99988866", "https://t.me/haotian99988866"])
+        urls = [button["url"] for row in rows for button in row]
+        self.assertEqual(len(urls), 8)
+        self.assertNotIn("https://t.me/haotianxp999888666", urls)
+
     def test_venue_and_delivery_submenus_keep_all_destinations(self):
         venue_rows = without_check(self, navigation.venue_keyboard().to_dict()["inline_keyboard"])
         self.assertEqual([len(row) for row in venue_rows], [3, 3, 3, 3])
@@ -269,10 +289,13 @@ class NavigationTests(unittest.TestCase):
                 self.assertTrue(options["disable_notification"])
                 self.assertEqual(options["reply_parameters"].message_id, 1)
                 self.assertFalse(options["reply_parameters"].allow_sending_without_reply)
+                self.assertEqual(options["reply_markup"].to_dict(), navigation.keyboard().to_dict())
             else:
                 options = bot.edit_message_reply_markup.call_args.kwargs
                 self.assertEqual(options["message_id"], 1)
                 self.assertNotIn("reply_parameters", options)
+                self.assertEqual(options["reply_markup"].to_dict(),
+                                 navigation.channel_keyboard().to_dict())
         row = {"chat_id": navigation.CHANNEL_ID, "post_key": "album:12", "first_message_id": 1,
                "album_captions": json.dumps({"1": {"text": "", "entities": []}})}
         with patch("post_navigation.update") as update:
@@ -331,7 +354,8 @@ class NavigationTests(unittest.TestCase):
         update.assert_called_once_with(row, "sent", result_id=1)
         bot.send_message.assert_not_called()
         self.assertNotIn("text", bot.edit_message_reply_markup.call_args.kwargs)
-        without_check(self, bot.edit_message_reply_markup.call_args.kwargs["reply_markup"].to_dict()["inline_keyboard"])
+        self.assertEqual(bot.edit_message_reply_markup.call_args.kwargs["reply_markup"].to_dict(),
+                         navigation.channel_keyboard().to_dict())
 
     def test_auto_navigation_posts_use_the_channel_specific_keyboard(self):
         bot = Mock()

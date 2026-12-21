@@ -12,6 +12,7 @@ from db import get_conn
 from link_registry import label as link_label, url as link_url
 from mingxi_channel_album import MINGXI_CHANNEL_ID
 from visit_stats import admin_ids
+from welcome import VENUE_URL
 
 
 logger = logging.getLogger(__name__)
@@ -78,6 +79,14 @@ MAIN_LAYOUT = (
     (("news", "", "primary"),),
     (("bot.main", "", "primary"), ("contact.haotian", "", "primary")),
 )
+# Channel posts use the verified first-level menu; the group keeps MAIN_LAYOUT.
+CHANNEL_LAYOUT = (
+    (("feedback", "推荐服务", "primary"), ("info.jinbian", "", "primary")),
+    (("delivery.home", "", "danger"), ("venue.home", "", "danger"),
+     ("delivery.kh", "", "danger")),
+    (("miniapp", "小程序", "success"), ("activity", "吉隆坡外送", "danger"),
+     ("contact.haotian", "", "success")),
+)
 AUTO_NAVIGATION_CHANNEL_IDS = frozenset((
     ACTIVITY_CHANNEL_ID, FEEDBACK_CHANNEL_ID, VENUE_CHANNEL_ID, DELIVERY_CHANNEL_ID,
     WELFARE_CHANNEL_ID,
@@ -97,6 +106,18 @@ def _resolved_row(layout_row):
 
 def button_rows():
     return tuple(_resolved_row(row) for row in MAIN_LAYOUT)
+
+
+def channel_button_rows():
+    rows = []
+    for layout_row in CHANNEL_LAYOUT:
+        resolved = []
+        for key, label, style in layout_row:
+            text = label or link_label(key)
+            url = VENUE_URL if key == "miniapp" else link_url(key)
+            resolved.append((text, url, "", style))
+        rows.append(tuple(resolved))
+    return tuple(rows)
 
 
 def news_button_rows():
@@ -152,6 +173,10 @@ def add_check_button(markup):
 def keyboard(include_check=False):
     markup = _keyboard(button_rows(), row_width=3)
     return add_check_button(markup) if include_check else markup
+
+
+def channel_keyboard():
+    return _keyboard(channel_button_rows(), row_width=3)
 
 
 def news_keyboard():
@@ -478,7 +503,12 @@ def deliver(bot, row):
     if auto_navigation_channel:
         markup = auto_navigation_keyboard(row["chat_id"])
     else:
-        markup = news_keyboard() if news else keyboard(include_check=row["chat_id"] == CHANNEL_ID)
+        if news:
+            markup = news_keyboard()
+        elif row["chat_id"] == CHANNEL_ID:
+            markup = channel_keyboard()
+        else:
+            markup = keyboard()
     options = {}
     if row["chat_id"] == GROUP_ID or companion:
         options["reply_parameters"] = types.ReplyParameters(
