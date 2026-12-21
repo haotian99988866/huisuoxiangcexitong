@@ -858,6 +858,7 @@ def footer_hash(links):
 def clear_footer(bot):
     previous = _load_post(FOOTER_VENUE_ID)
     if not previous:
+        logger.info("会所频道没有已记录的挂底")
         return []
     leftover = _delete_ids(bot, previous.get("message_ids") or [])
     if leftover:
@@ -868,8 +869,10 @@ def clear_footer(bot):
             leftover,
             previous.get("content_hash"),
         )
+        logger.warning("会所频道挂底删除未完成 leftover=%s", leftover)
         return leftover
     _delete_post(FOOTER_VENUE_ID)
+    logger.info("会所频道挂底已删除 message_ids=%s", previous.get("message_ids"))
     return []
 
 
@@ -1009,27 +1012,18 @@ def publish_venue(bot, venue_id, now=None):
 
 
 def schedule_venue(bot, venue_id, delay=QUIET_SECONDS):
-    if venue_id not in HUB_CANDIDATE_IDS:
-        return
-    with _timers_lock:
-        previous = _timers.pop(venue_id, None)
-        if previous:
-            previous.cancel()
-        timer = threading.Timer(delay, _fire, args=(bot, venue_id))
-        timer.daemon = True
-        _timers[venue_id] = timer
-        timer.start()
+    return
+
+
+def _clear_footer_later(bot):
+    try:
+        clear_footer(bot)
+    except Exception:
+        logger.exception("会所频道挂底清理失败")
 
 
 def schedule_all(bot, delay=STARTUP_DELAY_SECONDS):
-    venue_ids = list(hub_venue_ids())
-    paused = [venue_id for venue_id in HUB_CANDIDATE_IDS if venue_id not in venue_ids]
-    for venue_id in paused:
-        schedule_venue(bot, venue_id, delay=delay)
-    for index, venue_id in enumerate(venue_ids):
-        schedule_venue(bot, venue_id, delay=delay + (index + len(paused)) * 8)
-    footer_delay = delay + (len(venue_ids) + len(paused)) * 8 + 20
-    timer = threading.Timer(footer_delay, lambda: refresh_footer(bot, force=True))
+    timer = threading.Timer(delay, lambda: _clear_footer_later(bot))
     timer.daemon = True
     timer.start()
 

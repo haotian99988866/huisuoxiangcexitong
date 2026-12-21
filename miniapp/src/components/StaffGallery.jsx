@@ -649,7 +649,7 @@ export default function StaffGallery({ venue, admin = false, onSelect, search = 
       </> : null}
       </div>
       {!admin && !venuePaused && !(clubStyle && photoFirst && attendanceOnly) && (
-        <SubscriptionDetails
+            <SubscriptionDetails
           id={selected.id}
           code={selected.code}
           onDuty={Boolean(selected.duty_label)}

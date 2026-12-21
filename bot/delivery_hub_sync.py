@@ -30,8 +30,10 @@ HUB_CHANNEL_USERNAME = "qihaogg01"
 HUB_CHANNEL_URL = f"https://t.me/{HUB_CHANNEL_USERNAME}"
 HUB_VENUE_IDS = (9, 8, 7)
 FOOTER_VENUE_ID = 0
-FOOTER_LAYOUT_VERSION = 4
+FOOTER_LAYOUT_VERSION = 5
 LAYOUT_VERSION = 2
+# 西港外送总频道停用：不再镜像 160/170/180，也不再挂底。
+HUB_AUTOMATION_ENABLED = False
 MAX_ALBUM_SIZE = 10
 SOURCE_LINK_RE = re.compile(r"(https?://\S+|t\.me/\S+|www\.\S+)", re.I)
 SOURCE_USER_RE = re.compile(r"(?<!\w)@[A-Za-z0-9_]{4,}")
@@ -615,8 +617,13 @@ def venue_first_links():
     return links
 
 
-def footer_text():
-    return "如果觉得单张图片浏览太慢，你可以点击下方的160/170/180按钮，进入对应的频道"
+def footer_text(now=None):
+    shift_start, _, shift_name = current_shift_window(now)
+    day = shift_start.date()
+    return (
+        f"以上是西港{day.year}年{day.month}月{day.day}日{shift_name}出勤妹妹所有信息，"
+        "如有喜欢的妹妹私我了解详情，获取更多优惠"
+    )
 
 
 def footer_keyboard(links=None):
@@ -644,10 +651,10 @@ def footer_keyboard(links=None):
     return markup
 
 
-def footer_hash(links=None):
+def footer_hash(links=None, text=None):
     payload = {
         "layout": FOOTER_LAYOUT_VERSION,
-        "text": footer_text(),
+        "text": footer_text() if text is None else text,
         "channels": [
             {"venue_id": venue_id, "url": link_url(HUB_VENUE_LINK_KEYS[venue_id])}
             for venue_id in HUB_VENUE_IDS
@@ -690,11 +697,34 @@ def clear_footer(bot):
         )
         return leftover
     _delete_post(FOOTER_VENUE_ID)
+    logger.info("外送频道挂底已清理")
     return []
 
 
+def _clear_footer_later(bot):
+    try:
+        clear_footer(bot)
+    except Exception:
+        logger.exception("外送频道挂底清理失败")
+
+
+def _skip_pending_mirrors():
+    conn = get_conn()
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute(
+                "UPDATE delivery_hub_mirrors SET status='skipped',"
+                " error='Delivery hub automation disabled'"
+                " WHERE status IN ('queued','sending')"
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def _refresh_footer_now(bot, force=False):
-    content_hash = footer_hash()
+    text = footer_text()
+    content_hash = footer_hash(text=text)
     with _publish_lock:
         previous = _load_post(FOOTER_VENUE_ID)
         if (
@@ -708,7 +738,7 @@ def _refresh_footer_now(bot, force=False):
         sent = _call(
             bot.send_message,
             HUB_CHANNEL_ID,
-            footer_text(),
+            text,
             disable_web_page_preview=True,
             disable_notification=True,
             reply_markup=footer_keyboard(),
@@ -740,6 +770,8 @@ def _refresh_footer_now(bot, force=False):
 
 
 def refresh_footer(bot, force=False):
+    if not HUB_AUTOMATION_ENABLED:
+        return clear_footer(bot)
     try:
         return _refresh_footer_now(bot, force=force)
     except Exception:
@@ -748,6 +780,8 @@ def refresh_footer(bot, force=False):
 
 
 def publish_venue(bot, venue_id, now=None):
+    if not HUB_AUTOMATION_ENABLED:
+        return None
     if venue_id not in HUB_VENUE_IDS:
         return None
     snapshot = load_snapshot(venue_id, now=now)
@@ -823,6 +857,12 @@ def schedule_venue(bot, venue_id, delay=QUIET_SECONDS):
 
 
 def schedule_all(bot, delay=STARTUP_DELAY_SECONDS):
+    if not HUB_AUTOMATION_ENABLED:
+        _skip_pending_mirrors()
+        timer = threading.Timer(delay, lambda: _clear_footer_later(bot))
+        timer.daemon = True
+        timer.start()
+        return
     start_mirror_worker(bot)
     timer = threading.Timer(delay, lambda: refresh_footer(bot, force=True))
     timer.daemon = True
@@ -858,6 +898,8 @@ def _is_source_footer(message):
 
 
 def enqueue_source_post(message):
+    if not HUB_AUTOMATION_ENABLED:
+        return False
     chat_id = int(message.chat.id)
     if chat_id not in source_chat_ids():
         return False
@@ -979,6 +1021,9 @@ def _copy_source_post(bot, source_chat_id, message_ids):
 
 
 def process_due_mirrors(bot):
+    if not HUB_AUTOMATION_ENABLED:
+        _skip_pending_mirrors()
+        return 0
     processed = 0
     with _mirror_lock:
         for row in _load_due_mirrors():
@@ -1022,9 +1067,15 @@ def start_mirror_worker(bot):
     _mirror_worker_started = True
 
     def run():
+        last_shift = None
         while True:
             try:
                 process_due_mirrors(bot)
+                shift_start, _, shift_name = current_shift_window()
+                shift_key = (shift_start, shift_name)
+                if last_shift is not None and shift_key != last_shift:
+                    refresh_footer(bot)
+                last_shift = shift_key
             except Exception:
                 logger.exception("外送频道原样同步队列不可用")
             time.sleep(2)

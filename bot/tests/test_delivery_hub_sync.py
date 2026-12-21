@@ -92,6 +92,9 @@ class DeliveryHubSyncTests(unittest.TestCase):
     def setUp(self):
         hub.ensure_tables()
         self.footer_backup = hub._load_post(hub.FOOTER_VENUE_ID)
+        self.automation_patch = patch.object(hub, "HUB_AUTOMATION_ENABLED", True)
+        self.automation_patch.start()
+        self.addCleanup(self.automation_patch.stop)
         self.ids_patch = patch.object(hub, "HUB_VENUE_IDS", (VENUE_ID,))
         self.ids_patch.start()
         self.addCleanup(self.ids_patch.stop)
@@ -305,6 +308,9 @@ class DeliveryHubMirrorTests(unittest.TestCase):
     def setUp(self):
         hub.ensure_tables()
         self.footer_backup = hub._load_post(hub.FOOTER_VENUE_ID)
+        self.automation_patch = patch.object(hub, "HUB_AUTOMATION_ENABLED", True)
+        self.automation_patch.start()
+        self.addCleanup(self.automation_patch.stop)
         self.gap_patch = patch.object(hub, "SEND_GAP_SECONDS", 0)
         self.gap_patch.start()
         self.addCleanup(self.gap_patch.stop)
@@ -392,6 +398,24 @@ class DeliveryHubMirrorTests(unittest.TestCase):
         self.assertEqual([item[3] for item in copies], [8811, 8812])
         self.assertTrue(all("reply_markup" not in item[4] for item in copies))
 
+    def test_footer_text_uses_shift_date_and_name(self):
+        self.assertEqual(
+            hub.footer_text(datetime(2026, 12, 21, 16, 50)),
+            "以上是西港2026年12月21日白班出勤妹妹所有信息，如有喜欢的妹妹私我了解详情，获取更多优惠",
+        )
+        self.assertEqual(
+            hub.footer_text(datetime(2026, 12, 21, 18, 0)),
+            "以上是西港2026年12月21日晚班出勤妹妹所有信息，如有喜欢的妹妹私我了解详情，获取更多优惠",
+        )
+        self.assertEqual(
+            hub.footer_text(datetime(2026, 12, 22, 1, 0)),
+            "以上是西港2026年12月21日晚班出勤妹妹所有信息，如有喜欢的妹妹私我了解详情，获取更多优惠",
+        )
+        self.assertNotEqual(
+            hub.footer_hash(text=hub.footer_text(datetime(2026, 12, 21, 16, 50))),
+            hub.footer_hash(text=hub.footer_text(datetime(2026, 12, 21, 18, 0))),
+        )
+
     def test_source_footer_and_bot_posts_are_not_mirrored(self):
         self.assertFalse(hub.enqueue_source_post(self._message(
             8821, content_type="text",
@@ -407,6 +431,25 @@ class DeliveryHubMirrorTests(unittest.TestCase):
             caption=None,
             from_user=None,
         )))
+
+    def test_disabled_automation_skips_mirror_and_clears_footer(self):
+        bot = FakeBot()
+        hub.HUB_AUTOMATION_ENABLED = False
+        self.assertFalse(hub.enqueue_source_post(self._message(8901)))
+        hub._save_post(
+            hub.FOOTER_VENUE_ID,
+            datetime(2026, 12, 21, 6, 0, 0),
+            "白班",
+            [901],
+            "footer",
+        )
+        with patch.object(hub, "STARTUP_DELAY_SECONDS", 0):
+            hub.schedule_all(bot, delay=0.05)
+            import time
+            time.sleep(0.2)
+        self.assertIn((hub.HUB_CHANNEL_ID, 901), bot.deleted)
+        self.assertIsNone(hub._load_post(hub.FOOTER_VENUE_ID))
+        self.assertEqual(hub.process_due_mirrors(bot), 0)
 
 
 if __name__ == "__main__":

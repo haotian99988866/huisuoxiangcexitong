@@ -864,12 +864,12 @@ def monitor_edited_venue_post(message):
         return ContinueHandling()
 
 
-@bot.edited_channel_post_handler(content_types=["photo", "video", "audio", "document"])
-def handle_navigation_album_edit(message):
+@bot.edited_channel_post_handler(content_types=list(post_navigation.CHANNEL_POST_CONTENT_TYPES))
+def handle_navigation_post_edit(message):
     try:
-        post_navigation.capture_album_edit(message)
+        post_navigation.capture_post_edit(message)
     except pymysql.MySQLError:
-        logger.exception("Cannot update album caption for chat %s message %s",
+        logger.exception("Cannot refresh navigation after edit for chat %s message %s",
                          message.chat.id, message.message_id)
     return ContinueHandling()
 

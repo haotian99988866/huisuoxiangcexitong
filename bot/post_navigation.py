@@ -20,6 +20,7 @@ CHANNEL_ID = -1002214279762
 GROUP_ID = -1002165469154
 NEWS_CHANNEL_ID = -1002402734271
 ACTIVITY_CHANNEL_ID = -1002404607810
+KH_CHANNEL_ID = -1002176473219
 FEEDBACK_CHANNEL_ID = -1002371925352
 MASSAGE_CHANNEL_ID = -1002324026180
 VENUE_CHANNEL_ID = -1002181104032
@@ -33,7 +34,9 @@ VENUE_SUBCHANNEL_IDS = frozenset(
 NO_AUTO_NAVIGATION_CHANNEL_IDS = frozenset(
     int(channel_id) for channel_id, config in LISTEN_CHANNELS.items()
     if config["venue_id"] in range(4, 10)
-) | frozenset((DELIVERY_CHANNEL_ID,))
+) | frozenset((
+    ACTIVITY_CHANNEL_ID, KH_CHANNEL_ID, VENUE_CHANNEL_ID, DELIVERY_CHANNEL_ID,
+))
 CHANNEL_POST_CONTENT_TYPES = tuple(dict.fromkeys(("text", *util.content_type_media)))
 VENUE_MENU_URL = "https://t.me/wnshs01/22455"
 DELIVERY_MENU_URL = "https://t.me/qihaogg01/24437"
@@ -87,9 +90,34 @@ CHANNEL_LAYOUT = (
     (("miniapp", "小程序", "success"), ("activity", "吉隆坡外送", "danger"),
      ("contact.haotian", "", "success")),
 )
+ACTIVITY_LAYOUT = (
+    (("feedback", "推荐服务", "primary"), ("info.jinbian", "", "primary")),
+    (("venue.home", "", "danger"), ("delivery.home", "西港外送", "danger"),
+     ("delivery.kh", "", "danger")),
+    (("miniapp", "小程序", "success"), ("nav.home", "返回导航", "primary"),
+     ("contact.haotian", "", "success")),
+)
+KH_LAYOUT = (
+    (("feedback", "推荐服务", "primary"), ("info.jinbian", "", "primary")),
+    (("venue.home", "", "danger"), ("delivery.home", "西港外送", "danger"),
+     ("activity", "吉隆坡外送", "danger")),
+    (("miniapp", "小程序", "success"), ("nav.home", "返回导航", "primary"),
+     ("contact.haotian", "", "success")),
+)
+VENUE_HUB_LAYOUT = (
+    (("venue.dihao", "", "primary"), ("venue.wuxiang", "", "primary"),
+     ("venue.dalang", "", "primary")),
+    (("venue.mingxi.pick", "名玺会所", "primary"), ("venue.mingxi.massage", "", "primary"),
+     ("venue.mingxi.ktv", "", "primary")),
+    (("feedback", "推荐服务", "primary"), ("info.jinbian", "", "primary")),
+    (("activity", "吉隆坡外送", "danger"), ("delivery.home", "西港外送", "danger"),
+     ("delivery.kh", "", "danger")),
+    (("miniapp", "小程序", "success"), ("nav.home", "返回导航", "primary"),
+     ("contact.haotian", "", "success")),
+)
+# 西港外送／吉隆坡外送／金边外送／西港会所总频道已停用本频道自动挂按钮。
 AUTO_NAVIGATION_CHANNEL_IDS = frozenset((
-    ACTIVITY_CHANNEL_ID, FEEDBACK_CHANNEL_ID, VENUE_CHANNEL_ID, DELIVERY_CHANNEL_ID,
-    WELFARE_CHANNEL_ID,
+    FEEDBACK_CHANNEL_ID, WELFARE_CHANNEL_ID,
     *DELIVERY_SUBCHANNEL_IDS,
     *VENUE_SUBCHANNEL_IDS,
 ))
@@ -118,6 +146,30 @@ def channel_button_rows():
             resolved.append((text, url, "", style))
         rows.append(tuple(resolved))
     return tuple(rows)
+
+
+def _hub_style_rows(layout):
+    rows = []
+    for layout_row in layout:
+        resolved = []
+        for key, label, style in layout_row:
+            text = label or link_label(key)
+            url = VENUE_URL if key == "miniapp" else link_url(key)
+            resolved.append((text, url, "", style))
+        rows.append(tuple(resolved))
+    return tuple(rows)
+
+
+def venue_hub_button_rows():
+    return _hub_style_rows(VENUE_HUB_LAYOUT)
+
+
+def activity_button_rows():
+    return _hub_style_rows(ACTIVITY_LAYOUT)
+
+
+def kh_button_rows():
+    return _hub_style_rows(KH_LAYOUT)
 
 
 def news_button_rows():
@@ -187,7 +239,15 @@ def news_keyboard():
 
 
 def venue_keyboard():
-    return add_check_button(_keyboard(venue_button_rows()))
+    return _keyboard(venue_hub_button_rows(), row_width=3)
+
+
+def activity_keyboard():
+    return _keyboard(activity_button_rows(), row_width=3)
+
+
+def kh_keyboard():
+    return _keyboard(kh_button_rows(), row_width=3)
 
 
 def venue_subchannel_keyboard():
@@ -239,7 +299,11 @@ def __getattr__(name):
 
 
 def auto_navigation_keyboard(chat_id):
-    if chat_id in (ACTIVITY_CHANNEL_ID, FEEDBACK_CHANNEL_ID):
+    if chat_id == ACTIVITY_CHANNEL_ID:
+        return activity_keyboard()
+    if chat_id == KH_CHANNEL_ID:
+        return kh_keyboard()
+    if chat_id == FEEDBACK_CHANNEL_ID:
         return channel_navigation_keyboard()
     if chat_id == WELFARE_CHANNEL_ID:
         return welfare_keyboard()
@@ -398,6 +462,60 @@ def _capture_album_caption(cur, message, key):
                 (json.dumps(captions, ensure_ascii=False), message.chat.id, key))
 
 
+def _button_signature(button):
+    if isinstance(button, dict):
+        return (button.get("text"), button.get("url"))
+    return (getattr(button, "text", None), getattr(button, "url", None))
+
+
+def _markup_matches(actual, expected):
+    if actual is None or expected is None:
+        return False
+    actual_rows = actual.to_dict().get("inline_keyboard") if hasattr(actual, "to_dict") else actual
+    expected_rows = expected.to_dict()["inline_keyboard"]
+    if len(actual_rows) != len(expected_rows):
+        return False
+    for actual_row, expected_row in zip(actual_rows, expected_rows):
+        if len(actual_row) != len(expected_row):
+            return False
+        for actual_button, expected_button in zip(actual_row, expected_row):
+            if _button_signature(actual_button) != (expected_button["text"], expected_button["url"]):
+                return False
+    return True
+
+
+def _single_post_keyboard(chat_id):
+    if chat_id == CHANNEL_ID:
+        return channel_keyboard()
+    if chat_id in AUTO_NAVIGATION_CHANNEL_IDS and chat_id not in NO_AUTO_NAVIGATION_CHANNEL_IDS:
+        return auto_navigation_keyboard(chat_id)
+    return None
+
+
+def _requeue_single_message(message):
+    key = f"message:{message.message_id}"
+    delay = 1
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO post_navigation_jobs"
+                " (chat_id,post_key,first_message_id,last_message_id,due_at,status)"
+                " VALUES (%s,%s,%s,%s,DATE_ADD(UTC_TIMESTAMP(),INTERVAL %s SECOND),'queued')"
+                " ON DUPLICATE KEY UPDATE"
+                " status=IF(status='sending','sending','queued'),"
+                " error=IF(status='sending',error,NULL),"
+                " due_at=IF(status='sending',due_at,"
+                " DATE_ADD(UTC_TIMESTAMP(),INTERVAL %s SECOND)),"
+                " first_message_id=LEAST(first_message_id,VALUES(first_message_id)),"
+                " last_message_id=GREATEST(last_message_id,VALUES(last_message_id))",
+                (message.chat.id, key, message.message_id, message.message_id, delay, delay),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def capture_album_edit(message):
     album = getattr(message, "media_group_id", None)
     if message.chat.id not in (CHANNEL_ID, FEEDBACK_CHANNEL_ID) or not album:
@@ -413,6 +531,21 @@ def capture_album_edit(message):
         conn.commit()
     finally:
         conn.close()
+
+
+def capture_post_edit(message):
+    """Re-attach navigation after edits that drop or change single-post buttons."""
+    if getattr(message, "media_group_id", None):
+        capture_album_edit(message)
+        return
+    if message.chat.id == GROUP_ID or not accepts(message):
+        return
+    keyboard = _single_post_keyboard(message.chat.id)
+    if keyboard is None:
+        return
+    if _markup_matches(getattr(message, "reply_markup", None), keyboard):
+        return
+    _requeue_single_message(message)
 
 
 def _album_text(captions):

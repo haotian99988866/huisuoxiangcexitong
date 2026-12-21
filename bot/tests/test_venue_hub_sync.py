@@ -80,6 +80,7 @@ def snapshot(**overrides):
 class VenueHubSyncTests(unittest.TestCase):
     def setUp(self):
         hub.ensure_tables()
+        self.footer_backup = hub._load_post(hub.FOOTER_VENUE_ID)
         self.hub_patch = patch.object(hub, "hub_venue_ids", lambda: (VENUE_ID,))
         self.hub_patch.start()
         self.addCleanup(self.hub_patch.stop)
@@ -98,12 +99,22 @@ class VenueHubSyncTests(unittest.TestCase):
         try:
             with conn.cursor() as cursor:
                 cursor.execute(
-                    "DELETE FROM venue_hub_posts WHERE venue_id IN (%s, %s, %s)",
-                    (VENUE_ID, hub.FOOTER_VENUE_ID, 5),
+                    "DELETE FROM venue_hub_posts WHERE venue_id IN (%s, %s)",
+                    (VENUE_ID, 5),
                 )
             conn.commit()
         finally:
             conn.close()
+        if self.footer_backup:
+            hub._save_post(
+                hub.FOOTER_VENUE_ID,
+                self.footer_backup["shift_start"],
+                self.footer_backup["shift_name"],
+                self.footer_backup["message_ids"],
+                self.footer_backup["content_hash"],
+            )
+        else:
+            hub._delete_post(hub.FOOTER_VENUE_ID)
 
     def test_header_shows_service_price_and_duration(self):
         text = hub.header_text(snapshot())
@@ -202,14 +213,24 @@ class VenueHubSyncTests(unittest.TestCase):
         self.assertIsNone(hub._load_post(5))
         self.assertFalse(any(item[0] == "text" for item in bot.sent))
 
-    def test_schedule_debounces(self):
+    def test_schedule_does_not_publish_attendance(self):
         bot = FakeBot()
         with patch.object(hub, "publish_venue") as publish:
             hub.schedule_venue(bot, VENUE_ID, delay=0.2)
-            hub.schedule_venue(bot, VENUE_ID, delay=0.2)
-            hub.schedule_venue(bot, VENUE_ID, delay=0.2)
-            time.sleep(1.0)
-        publish.assert_called_once_with(bot, VENUE_ID)
+            time.sleep(0.4)
+        publish.assert_not_called()
+        self.assertEqual(bot.sent, [])
+
+    def test_schedule_all_clears_recorded_footer(self):
+        bot = FakeBot()
+        hub._save_post(hub.FOOTER_VENUE_ID, datetime(2026, 12, 21, 6, 0, 0), "白班", [901], "footer")
+        with patch.object(hub, "publish_venue") as publish:
+            hub.schedule_all(bot, delay=0.2)
+            time.sleep(0.5)
+        publish.assert_not_called()
+        self.assertEqual(bot.sent, [])
+        self.assertEqual(bot.deleted, [(hub.HUB_CHANNEL_ID, 901)])
+        self.assertIsNone(hub._load_post(hub.FOOTER_VENUE_ID))
 
     def test_massage_sends_one_photo_per_technician_with_services(self):
         bot = FakeBot()
