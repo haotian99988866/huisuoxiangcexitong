@@ -199,9 +199,11 @@ def process_pending():
             jobs = cur.fetchall()
     finally:
         conn.close()
+    processed = []
     for job in jobs:
         try:
-            process_job(job)
+            if process_job(job):
+                processed.append(job["venue_id"])
         except (pymysql.MySQLError, ValueError, RuntimeError) as exc:
             logger.exception("Delivery album registration failed venue=%s key=%s",
                              job["venue_id"], job["job_key"])
@@ -216,6 +218,7 @@ def process_pending():
                 conn.commit()
             finally:
                 conn.close()
+    return processed
 
 
 def resolve_media(venue_id, media_ids, target_id, actor_id):
@@ -374,7 +377,11 @@ def start_worker(bot):
     def run():
         while True:
             try:
-                process_pending()
+                processed = process_pending() or []
+                if processed:
+                    from delivery_hub_sync import schedule_venue as schedule_delivery_hub
+                    for venue_id in dict.fromkeys(processed):
+                        schedule_delivery_hub(bot, venue_id)
                 deliver_notices(bot)
             except (pymysql.MySQLError, ValueError, RuntimeError):
                 logger.exception("Delivery ingestion queue unavailable")

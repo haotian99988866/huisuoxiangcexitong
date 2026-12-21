@@ -13,6 +13,7 @@ from dotenv import load_dotenv
 from db import get_conn
 from image_hash import compute_hash, ensure_columns as ensure_image_hash_columns
 from config.channels import STAFF_ARCHIVE_VENUES, LISTEN_CHANNELS, TAG_ALIASES
+from duty_shift import SHIFT_VENUE_IDS
 from attendance_parser import (
     PLATE_CODE_VENUE_ID,
     parse_attendance_text,
@@ -64,6 +65,16 @@ from publisher import (
 )
 from footer import QUIET_SECONDS as FOOTER_QUIET_SECONDS
 from footer import ensure_tables as ensure_footer_tables, post_footer, schedule_footer
+from venue_hub_sync import (
+    ensure_tables as ensure_venue_hub_tables,
+    schedule_all as schedule_venue_hub_all,
+    schedule_venue as schedule_venue_hub,
+)
+from delivery_hub_sync import (
+    ensure_tables as ensure_delivery_hub_tables,
+    schedule_all as schedule_delivery_hub_all,
+    schedule_venue as schedule_delivery_hub,
+)
 from admin import (
     BROADCAST_CONTENT_TYPES,
     PANEL_BUTTON,
@@ -917,6 +928,7 @@ def handle_photo_message(message):
     if get_venue_config(message.chat.id):
         schedule_footer(bot, message.chat.id)
     if venue_config["venue_id"] in DELIVERY_VENUE_IDS:
+        schedule_delivery_hub(bot, venue_config["venue_id"])
         return
 
     primary_tag = venue_config["primary_tag"]
@@ -1154,6 +1166,8 @@ def handle_photo_message(message):
                 code=album_code,
                 venue_name=venue_config.get("venue_name") or "名玺水汇会所",
             )
+    if venue_config["venue_id"] in SHIFT_VENUE_IDS:
+        schedule_venue_hub(bot, venue_config["venue_id"])
 
 # ===== 处理纯文字出勤公告（新增） =====
 @bot.message_handler(content_types=['text'])
@@ -1321,6 +1335,8 @@ def handle_attendance_text(message):
             publish_massage_attendance(bot, attendance, message)
         else:
             post_footer(bot, message.chat.id)
+        if venue_config["venue_id"] in SHIFT_VENUE_IDS:
+            schedule_venue_hub(bot, venue_config["venue_id"])
 
 
 @bot.channel_post_handler(
@@ -1338,6 +1354,8 @@ def handle_other_channel_post(message):
     save_ktv_video(message)
     save_delivery_media(message)
     venue_config = get_venue_config(message.chat.id)
+    if venue_config and venue_config["venue_id"] in DELIVERY_VENUE_IDS:
+        schedule_delivery_hub(bot, venue_config["venue_id"])
     if venue_config and venue_config["venue_id"] in (4, 5, 6) and message.video:
         from venue_duty_cleanup import record_media
         record_media(message, venue_config["venue_id"])
@@ -1367,6 +1385,8 @@ def handle_other_channel_post(message):
             )
     if venue_config and (message.photo or message.video):
         schedule_footer(bot, message.chat.id)
+        if venue_config["venue_id"] in SHIFT_VENUE_IDS and message.video:
+            schedule_venue_hub(bot, venue_config["venue_id"])
 
 
 DELIVERY_VENUE_IDS = {7, 8, 9}
@@ -1605,6 +1625,8 @@ if __name__ == "__main__":
     ensure_sub_tables()
     ensure_admin_tables()
     ensure_footer_tables()
+    ensure_venue_hub_tables()
+    ensure_delivery_hub_tables()
     ensure_movie_tables()
     ensure_music_tables()
     ensure_image_hash_columns()
@@ -1639,6 +1661,8 @@ if __name__ == "__main__":
     for venue_id in (4, 5, 6):
         schedule_footer(bot, STAFF_ARCHIVE_VENUES[venue_id]["channel_id"],
                         delay=FOOTER_QUIET_SECONDS + (venue_id - 4) * 5)
+    schedule_venue_hub_all(bot)
+    schedule_delivery_hub_all(bot)
     from staff_management import ensure_tables as ensure_staff_management_tables, start_worker as start_staff_management_worker
     ensure_staff_management_tables()
     from staff_customer_duty import ensure_tables as ensure_customer_duty_tables
