@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import patch
 
 import delivery_hub_sync as hub
+from link_registry import url as link_url
 
 
 VENUE_ID = 99
@@ -78,6 +79,9 @@ class DeliveryHubSyncTests(unittest.TestCase):
         self.button_patch = patch.dict(hub.HUB_VENUE_BUTTONS, {VENUE_ID: "160"})
         self.button_patch.start()
         self.addCleanup(self.button_patch.stop)
+        self.link_patch = patch.dict(hub.HUB_VENUE_LINK_KEYS, {VENUE_ID: "delivery.160"})
+        self.link_patch.start()
+        self.addCleanup(self.link_patch.stop)
         self.gap_patch = patch.object(hub, "SEND_GAP_SECONDS", 0)
         self.gap_patch.start()
         self.addCleanup(self.gap_patch.stop)
@@ -179,9 +183,23 @@ class DeliveryHubSyncTests(unittest.TestCase):
         self.assertEqual(len(photos), 2)
         self.assertEqual(len(footer), 1)
         self.assertEqual(footer[0][2], hub.footer_text())
-        buttons = footer[0][3]["reply_markup"].to_dict()["inline_keyboard"][0]
+        rows = footer[0][3]["reply_markup"].to_dict()["inline_keyboard"]
+        buttons = rows[0]
         self.assertEqual(buttons[0]["text"], "160")
-        self.assertEqual(buttons[0]["url"], f"{hub.HUB_CHANNEL_URL}/{photos[0][4]}")
+        self.assertEqual(buttons[0]["url"], link_url("delivery.160"))
+        self.assertEqual([[button["text"] for button in row] for row in rows[1:]], [
+            ["推荐服务", "昊天西港信息服务"],
+            ["西港外送", "西港会所", "金边外送"],
+            ["小程序", "吉隆坡外送", "联系昊天"],
+            ["返回导航"],
+        ])
+        self.assertEqual([[button["style"] for button in row] for row in rows[1:4]], [
+            ["primary", "primary"],
+            ["danger", "danger", "danger"],
+            ["success", "danger", "success"],
+        ])
+        self.assertEqual(rows[-1][0]["url"], link_url("nav.home"))
+        self.assertEqual(rows[-1][0]["style"], "primary")
         markup = photos[0][3]["reply_markup"].to_dict()["inline_keyboard"][0]
         self.assertEqual([button["text"] for button in markup], ["小程序查看", "联系昊天"])
         self.assertEqual(markup[0]["url"], "https://t.me/haotianzhaopian_bot?startapp=delivery")
@@ -197,7 +215,7 @@ class DeliveryHubSyncTests(unittest.TestCase):
         self.assertIn((hub.HUB_CHANNEL_ID, first[0]), bot.deleted)
         latest_footer = [item for item in bot.sent if item[0] == "text"][-1]
         latest_buttons = latest_footer[3]["reply_markup"].to_dict()["inline_keyboard"][0]
-        self.assertEqual(latest_buttons[0]["url"], f"{hub.HUB_CHANNEL_URL}/{second[0]}")
+        self.assertEqual(latest_buttons[0]["url"], link_url("delivery.160"))
 
     def test_captioned_album_sends_group_then_system_text(self):
         bot = FakeBot()

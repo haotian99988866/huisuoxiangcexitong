@@ -635,7 +635,7 @@ async def run(mode, directory, news_only=False):
         async def monitor_services():
             from service_ingest import service_worker
             try:
-                await service_worker(user, directory)
+                await service_worker(user, directory, bot=bot)
             except RuntimeError:
                 logger.exception("Service collector unavailable; existing news workers remain active")
 

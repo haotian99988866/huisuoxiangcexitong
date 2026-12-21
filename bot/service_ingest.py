@@ -1,19 +1,27 @@
-"""Resumable read-only collection of approved housing and rental channels."""
+"""Collect approved housing and rental channels, then publish new listings."""
 import argparse
 import asyncio
 from datetime import timedelta
 import json
 import logging
+import os
+from pathlib import Path
 import sqlite3
 import time
 
+from dotenv import load_dotenv
+
 import pymysql
-from telethon import TelegramClient, errors, types
+from telethon import Button, TelegramClient, errors, types
 from telethon.crypto import AuthKey
 from telethon.sessions import MemorySession
 
-from channel_sync import JobStore, complete_album, credentials, download_post_media, single_instance, state_directory
+from channel_sync import (
+    JobStore, complete_album, credentials, download_post_media, single_instance,
+    split_telegram_text, state_directory,
+)
 from operations_health import record_worker_failure, record_worker_heartbeat
+from post_navigation import channel_button_rows
 import service_posts
 
 
@@ -35,6 +43,7 @@ class ServiceStore(JobStore):
             );
             CREATE TABLE IF NOT EXISTS service_settings (key TEXT PRIMARY KEY,value REAL NOT NULL);
         """)
+        self.ensure_channel_publish()
 
     def ensure_caption_checks(self):
         self.connection.execute("""CREATE TABLE IF NOT EXISTS service_caption_checks (
@@ -56,6 +65,11 @@ class ServiceStore(JobStore):
         row = self.connection.execute(
             "SELECT value FROM service_settings WHERE key='not_before'").fetchone()
         return row[0] if row else 0
+
+    def channel_publish_paused(self):
+        row = self.connection.execute(
+            "SELECT value FROM service_settings WHERE key='channel_publish_paused'").fetchone()
+        return bool(row and float(row[0]))
 
     def postpone(self, seconds):
         with self.connection:
@@ -92,6 +106,56 @@ class ServiceStore(JobStore):
                 "INSERT INTO service_caption_checks VALUES(?,?,?)"
                 " ON CONFLICT(source,job_key) DO UPDATE SET next_check=excluded.next_check",
                 (source, key, time.time() + CAPTION_CHECK_INTERVAL))
+
+    def ensure_channel_publish(self):
+        self.connection.execute("""CREATE TABLE IF NOT EXISTS service_channel_posts (
+            category TEXT NOT NULL, post_id INTEGER NOT NULL, job_key TEXT NOT NULL,
+            published_at TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'queued',
+            result_ids TEXT, error TEXT,
+            PRIMARY KEY (category, post_id)
+        )""")
+        self.connection.commit()
+
+    def recover_channel_publish(self):
+        with self.connection:
+            self.connection.execute(
+                "UPDATE service_channel_posts SET status='uncertain',"
+                "error='Interrupted during channel publish; inspect target manually'"
+                " WHERE status='sending'")
+
+    def queue_channel_backfill(self, category, rows):
+        with self.connection:
+            for row in rows:
+                published = row["published_at"]
+                stamp = published.isoformat() if hasattr(published, "isoformat") else str(published)
+                self.connection.execute(
+                    "INSERT OR IGNORE INTO service_channel_posts"
+                    "(category,post_id,job_key,published_at,status) VALUES(?,?,?,?, 'queued')",
+                    (category, row["id"], row["job_key"], stamp))
+
+    def pending_channel_backfill(self, category):
+        return self.connection.execute(
+            "SELECT * FROM service_channel_posts WHERE category=? AND status='queued'"
+            " ORDER BY published_at, post_id LIMIT 1", (category,)).fetchone()
+
+    def update_channel_post(self, category, post_id, status, *, result_ids=None, error=None):
+        with self.connection:
+            self.connection.execute(
+                "UPDATE service_channel_posts SET status=?, result_ids=?, error=?"
+                " WHERE category=? AND post_id=?",
+                (status, json.dumps(result_ids) if result_ids is not None else None,
+                 error, category, post_id))
+
+    def mark_channel_published(self, category, post_id, job_key, published_at, result_ids):
+        stamp = published_at.isoformat() if hasattr(published_at, "isoformat") else str(published_at)
+        with self.connection:
+            self.connection.execute(
+                "INSERT INTO service_channel_posts"
+                "(category,post_id,job_key,published_at,status,result_ids,error)"
+                " VALUES(?,?,?,?, 'done', ?, NULL)"
+                " ON CONFLICT(category, post_id) DO UPDATE SET"
+                " status='done', result_ids=excluded.result_ids, error=NULL",
+                (category, post_id, job_key, stamp, json.dumps(result_ids)))
 
 
 async def scan(reader, channel, service, store, *, historical):
@@ -136,7 +200,74 @@ async def scan(reader, channel, service, store, *, historical):
             store.connection.execute("UPDATE service_progress SET complete=1 WHERE source=?", (channel.id,))
 
 
-async def collect(reader, channel, service, store, job):
+def listing_buttons():
+    return [[Button.url(text, url, style=style) for text, url, _, style in row]
+            for row in channel_button_rows()]
+
+
+def listing_button_message_id(messages):
+    chosen = None
+    for message in messages:
+        if message is None:
+            continue
+        if (getattr(message, "message", None) or "").strip():
+            chosen = message.id
+    if chosen is None:
+        present = [message.id for message in messages if message is not None]
+        if not present:
+            raise ValueError("Published listing messages are unavailable")
+        chosen = present[-1]
+    return chosen
+
+
+async def publish_listing(bot, target, store, body, media, progress=None):
+    paths = [str(service_posts.local_media_path(item["filename"])) for item in media]
+    missing = [path for path in paths if not Path(path).exists()]
+    if missing:
+        raise ValueError("Service channel publish media is missing")
+    separate_text = (not paths) or len(paths) > 1 or len((body or "").encode("utf-16-le")) // 2 > 1024
+    buttons = listing_buttons()
+    result_ids = []
+    if paths:
+        captions = [""] * len(paths) if separate_text else [body]
+        media_buttons = None if separate_text else buttons
+        sent = await store.request(lambda: bot.send_file(
+            target, paths if len(paths) > 1 else paths[0],
+            caption=captions if len(paths) > 1 else captions[0], parse_mode=None,
+            buttons=media_buttons))
+        sent = sent if isinstance(sent, list) else [sent]
+        result_ids.extend(message.id for message in sent)
+        if progress:
+            progress(result_ids)
+    if body and (separate_text or not paths):
+        parts = split_telegram_text(body)
+        for index, part in enumerate(parts):
+            text_buttons = buttons if index == len(parts) - 1 else None
+            sent = await store.request(lambda part=part, text_buttons=text_buttons: bot.send_message(
+                target, part, parse_mode=None, link_preview=False,
+                reply_to=result_ids[0] if result_ids else None, buttons=text_buttons))
+            result_ids.append(sent.id)
+            if progress:
+                progress(result_ids)
+    if not result_ids:
+        raise ValueError("Service channel publish produced no Telegram message")
+    return result_ids
+
+
+async def attach_listing_buttons(bot, target, store, result_ids):
+    messages = await store.request(lambda: bot.get_messages(target, ids=result_ids))
+    if not isinstance(messages, list):
+        messages = [messages]
+    message_id = listing_button_message_id(messages)
+    try:
+        await store.request(lambda: bot.edit_message(
+            target, message_id, buttons=listing_buttons()))
+    except errors.MessageNotModifiedError:
+        pass
+    return message_id
+
+
+async def collect(reader, channel, service, store, job, bot=None, target=None):
     current = await store.request(lambda: reader.get_entity(channel))
     if current.id != channel.id or getattr(current, "noforwards", False):
         raise ValueError("Service source identity or content permission changed")
@@ -161,8 +292,76 @@ async def collect(reader, channel, service, store, job):
         return
     await asyncio.to_thread(service_posts.save, service, f"{channel.id}:{job['job_key']}",
                             ids, body, media, min(message.date for message in messages))
-    store.update(job, "sent")
-    logger.info("Indexed service=%s source=%s ids=%s media=%s", service, channel.id, ids, len(media))
+    result_ids = None
+    if (bot is not None and target is not None and not job["is_backfill"]
+            and not store.channel_publish_paused()):
+        store.update(job, "sending")
+        try:
+            result_ids = await publish_listing(
+                bot, target, store, body, media,
+                progress=lambda ids: store.update(job, "sending", result_ids=ids))
+        except errors.FloodWaitError:
+            current = store.connection.execute(
+                "SELECT result_ids FROM jobs WHERE source=? AND target=? AND job_key=?",
+                (job["source"], job["target"], job["job_key"])).fetchone()
+            partial = json.loads(current["result_ids"] or "[]") if current else []
+            store.update(job, "uncertain" if partial else "queued",
+                         result_ids=partial or None,
+                         error="Telegram rate limit during channel publish" if partial else None)
+            raise
+        except Exception:
+            store.update(job, "uncertain", error="Channel publish outcome unknown; inspect target before retrying")
+            logger.exception("Service channel publish outcome unknown category=%s ids=%s; not resent",
+                             service, ids)
+            return
+    store.update(job, "sent", result_ids=result_ids)
+    if result_ids:
+        post_id = await asyncio.to_thread(
+            service_posts.post_id_for, service, f"{channel.id}:{job['job_key']}")
+        if post_id:
+            store.mark_channel_published(
+                service, post_id, f"{channel.id}:{job['job_key']}",
+                min(message.date for message in messages), result_ids)
+    logger.info("Indexed service=%s source=%s ids=%s media=%s published=%s",
+                service, channel.id, ids, len(media), result_ids)
+
+
+async def publish_channel_backfill(bot, target, store, service, item):
+    row = await asyncio.to_thread(service_posts.channel_post, service, item["post_id"])
+    if not row or not row["enabled"]:
+        store.update_channel_post(service, item["post_id"], "skipped", error="Listing unavailable")
+        return
+    body = service_posts.clean_body(row["body"] or "")
+    media = json.loads(row["media"]) if isinstance(row["media"], str) else (row["media"] or [])
+    if not body and not media:
+        store.update_channel_post(service, item["post_id"], "skipped", error="Empty listing")
+        return
+    store.update_channel_post(service, item["post_id"], "sending")
+    try:
+        result_ids = await publish_listing(
+            bot, target, store, body, media,
+            progress=lambda ids: store.update_channel_post(
+                service, item["post_id"], "sending", result_ids=ids))
+    except errors.FloodWaitError:
+        current = store.connection.execute(
+            "SELECT result_ids FROM service_channel_posts WHERE category=? AND post_id=?",
+            (service, item["post_id"])).fetchone()
+        partial = json.loads(current["result_ids"] or "[]") if current else []
+        store.update_channel_post(
+            service, item["post_id"], "uncertain" if partial else "queued",
+            result_ids=partial or None,
+            error="Telegram rate limit during channel publish" if partial else None)
+        raise
+    except Exception:
+        store.update_channel_post(
+            service, item["post_id"], "uncertain",
+            error="Channel publish outcome unknown; inspect target before retrying")
+        logger.exception("Service channel backfill outcome unknown category=%s id=%s; not resent",
+                         service, item["post_id"])
+        return
+    store.update_channel_post(service, item["post_id"], "done", result_ids=result_ids)
+    logger.info("Published service channel backfill category=%s id=%s result=%s",
+                service, item["post_id"], result_ids)
 
 
 async def recover_missing_caption(reader, channel, service, store):
@@ -207,11 +406,29 @@ async def recover_missing_caption(reader, channel, service, store):
         raise
 
 
-async def service_worker(reader, directory, *, once=False):
+async def resolve_targets(bot, store):
+    targets = {}
+    publisher = await store.request(bot.get_me)
+    for service, (_, username, expected_id) in service_posts.TARGETS.items():
+        target = await store.request(lambda username=username: bot.get_entity(f"https://t.me/{username}"))
+        if (not isinstance(target, types.Channel) or not target.broadcast
+                or target.id != expected_id):
+            raise ValueError(f"Service target @{username} identity changed")
+        permissions = await store.request(lambda target=target: bot.get_permissions(target, publisher))
+        if not permissions.is_admin or not permissions.post_messages:
+            raise ValueError(f"Publisher has no post permission for @{username}")
+        targets[service] = target
+    return targets
+
+
+async def service_worker(reader, directory, *, once=False, bot=None):
     with single_instance(directory, "service-ingest.lock"):
         store = ServiceStore(directory / "service-ingest.sqlite3")
         store.ensure_caption_checks()
+        store.recover()
+        store.recover_channel_publish()
         contexts = {}
+        targets = {}
         ready = False
 
         async def heartbeat():
@@ -227,6 +444,23 @@ async def service_worker(reader, directory, *, once=False):
                     try:
                         if not ready:
                             await asyncio.to_thread(service_posts.ensure_tables)
+                            if bot is not None:
+                                targets = await resolve_targets(bot, store)
+                                logger.info(
+                                    "Service channel publish READY: villas=@%s apartments=@%s rentals=@%s",
+                                    service_posts.TARGETS["villas"][1],
+                                    service_posts.TARGETS["apartments"][1],
+                                    service_posts.TARGETS["rentals"][1])
+                                if store.channel_publish_paused():
+                                    logger.info("Service channel publish PAUSED")
+                                for category in service_posts.SOURCES:
+                                    rows = await asyncio.to_thread(
+                                        service_posts.channel_backfill_rows, category)
+                                    store.queue_channel_backfill(category, rows)
+                                    logger.info(
+                                        "Queued service channel backfill category=%s count=%s from=%s",
+                                        category, len(rows),
+                                        service_posts.CHANNEL_BACKFILL_START.isoformat())
                             ready = True
                         if service not in contexts:
                             channel = await store.request(lambda: reader.get_entity(f"https://t.me/{username}"))
@@ -246,10 +480,23 @@ async def service_worker(reader, directory, *, once=False):
                         job = store.pending(channel.id, service)
                         if job:
                             try:
-                                await collect(reader, channel, service, store, job)
+                                await collect(reader, channel, service, store, job,
+                                              bot=bot, target=targets.get(service))
                             except ValueError as error:
-                                store.update(job, "failed", error=str(error))
+                                current = store.connection.execute(
+                                    "SELECT status FROM jobs WHERE source=? AND target=? AND job_key=?",
+                                    (job["source"], job["target"], job["job_key"])).fetchone()
+                                if not current or current["status"] != "uncertain":
+                                    store.update(job, "failed", error=str(error))
                                 raise
+                        elif (bot is not None and targets.get(service) is not None
+                              and not store.channel_publish_paused()):
+                            item = store.pending_channel_backfill(service)
+                            if item:
+                                await publish_channel_backfill(
+                                    bot, targets[service], store, service, item)
+                            else:
+                                await recover_missing_caption(reader, channel, service, store)
                         else:
                             await recover_missing_caption(reader, channel, service, store)
                     except errors.FloodWaitError as error:
@@ -287,19 +534,26 @@ async def run(directory, *, once=False):
     session.set_dc(*saved[:3])
     session.auth_key = AuthKey(saved[3])
     reader = TelegramClient(session, *credentials(), receive_updates=False, flood_sleep_threshold=0)
+    load_dotenv(Path(__file__).with_name(".env"))
+    token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+    if not token:
+        raise ValueError("TELEGRAM_BOT_TOKEN is missing from bot .env.")
+    bot = TelegramClient(str(directory / "service-publisher"), *credentials())
     try:
         await reader.connect()
         if not await reader.is_user_authorized() or (await reader.get_me()).bot:
             raise ValueError("Service collection requires the existing authorized user reader")
+        await bot.start(bot_token=token)
         if once:
-            await service_worker(reader, directory, once=True)
+            await service_worker(reader, directory, once=True, bot=bot)
         else:
             from movie_ingest import monitor_connection
             async with asyncio.TaskGroup() as tasks:
                 tasks.create_task(monitor_connection(reader, "service reader"))
-                tasks.create_task(service_worker(reader, directory))
+                tasks.create_task(service_worker(reader, directory, bot=bot))
     finally:
         await reader.disconnect()
+        await bot.disconnect()
 
 
 async def run_with_recovery(directory):

@@ -16,7 +16,13 @@ SOURCES = {
     "apartments": ("西港公寓", "xixi2619", 4286862752),
     "rentals": ("金边/西港租车", "xixi08846", 2428587310),
 }
+TARGETS = {
+    "villas": ("西港别墅出租", "xgbscu101", 5931989772),
+    "apartments": ("西港公寓出租", "xgzfgy101", 5989767648),
+    "rentals": ("柬埔寨租车", "xgzc101", 6067431362),
+}
 START_AT = datetime(2026, 10, 1, tzinfo=timezone(timedelta(hours=7))).astimezone(timezone.utc)
+CHANNEL_BACKFILL_START = datetime(2026, 10, 21, tzinfo=timezone(timedelta(hours=7))).astimezone(timezone.utc)
 EMAIL = re.compile(r"[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+", re.IGNORECASE)
 PHONE = re.compile(r"(?<![a-z0-9])\+?\d[\d \t().-]*\d(?![a-z0-9])", re.IGNORECASE)
 CONTACT_FIELD = re.compile(
@@ -148,6 +154,44 @@ def listing_attributes(body):
                     known.add(pair)
                     attributes.append({"label": pair[0], "value": pair[1]})
     return attributes
+
+
+def channel_backfill_rows(service):
+    category(service)
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""SELECT id,job_key,body,media,published_at FROM service_posts
+                WHERE category=%s AND enabled=1 AND published_at>=%s
+                ORDER BY published_at ASC,id ASC""",
+                        (service, CHANNEL_BACKFILL_START.replace(tzinfo=None)))
+            return cur.fetchall()
+    finally:
+        conn.close()
+
+
+def channel_post(service, ident):
+    category(service)
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""SELECT id,job_key,body,media,published_at,enabled FROM service_posts
+                WHERE category=%s AND id=%s""", (service, ident))
+            return cur.fetchone()
+    finally:
+        conn.close()
+
+
+def post_id_for(service, key):
+    category(service)
+    conn = get_conn()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT id FROM service_posts WHERE category=%s AND job_key=%s", (service, key))
+            row = cur.fetchone()
+            return row["id"] if row else None
+    finally:
+        conn.close()
 
 
 def missing_caption_candidates(service):

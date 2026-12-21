@@ -18,7 +18,7 @@ from delivery_posts import attendance_publication, permitted_rows, public_person
 from delivery_staff import DELIVERY_VENUE_IDS
 from duty_shift import current_shift_window
 from link_registry import url as link_url
-from post_navigation import DELIVERY_CHANNEL_ID
+from post_navigation import DELIVERY_CHANNEL_ID, channel_keyboard
 from price_catalog import current_catalog, delivery_name, format_price
 from welcome import DELIVERY_URL
 
@@ -29,7 +29,7 @@ HUB_CHANNEL_USERNAME = "qihaogg01"
 HUB_CHANNEL_URL = f"https://t.me/{HUB_CHANNEL_USERNAME}"
 HUB_VENUE_IDS = (9, 8, 7)
 FOOTER_VENUE_ID = 0
-FOOTER_LAYOUT_VERSION = 1
+FOOTER_LAYOUT_VERSION = 3
 LAYOUT_VERSION = 2
 MAX_ALBUM_SIZE = 10
 SOURCE_LINK_RE = re.compile(r"(https?://\S+|t\.me/\S+|www\.\S+)", re.I)
@@ -39,6 +39,11 @@ HUB_VENUE_BUTTONS = {
     9: "160",
     7: "170",
     8: "180",
+}
+HUB_VENUE_LINK_KEYS = {
+    9: "delivery.160",
+    8: "delivery.180",
+    7: "delivery.170",
 }
 MINIAPP_VIEW_BUTTON = "小程序查看"
 CONTACT_BUTTON = "联系昊天"
@@ -578,26 +583,36 @@ def venue_first_links():
 
 
 def footer_text():
-    return "选择外送分类，跳到该分类本班第一张照片。"
+    return "如果觉得单张图片浏览太慢，你可以点击下方的160/170/180按钮，进入对应的频道"
 
 
 def footer_keyboard(links=None):
     markup = types.InlineKeyboardMarkup()
     row = []
-    for venue_id, message_id in links if links is not None else venue_first_links():
+    for venue_id in HUB_VENUE_IDS:
         label = HUB_VENUE_BUTTONS.get(venue_id) or str(venue_id)
-        row.append(types.InlineKeyboardButton(label, url=venue_jump_url(message_id)))
+        link_key = HUB_VENUE_LINK_KEYS.get(venue_id)
+        if not link_key:
+            raise ValueError(f"外送 {venue_id} 缺少频道链接")
+        row.append(types.InlineKeyboardButton(label, url=link_url(link_key)))
         if len(row) == 3:
             markup.row(*row)
             row = []
     if row:
         markup.row(*row)
+    for nav_row in channel_keyboard().keyboard:
+        markup.row(*nav_row)
+    markup.row(types.InlineKeyboardButton("返回导航", url=link_url("nav.home"), style="primary"))
     return markup
 
 
 def footer_hash(links):
     payload = {
         "layout": FOOTER_LAYOUT_VERSION,
+        "channels": [
+            {"venue_id": venue_id, "url": link_url(HUB_VENUE_LINK_KEYS[venue_id])}
+            for venue_id in HUB_VENUE_IDS
+        ],
         "links": [{"venue_id": venue_id, "message_id": message_id} for venue_id, message_id in links],
     }
     return sha256(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")).hexdigest()

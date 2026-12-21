@@ -12,7 +12,10 @@ from telethon import errors, types
 import api_server
 from db import get_conn
 import service_posts as posts
-from service_ingest import ServiceStore, collect, download_post_media, recover_missing_caption, scan
+from service_ingest import (
+    ServiceStore, collect, download_post_media, listing_button_message_id,
+    publish_listing, recover_missing_caption, scan,
+)
 
 
 class ServiceContactTests(unittest.TestCase):
@@ -306,6 +309,123 @@ class ServiceIngestTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(save.call_args.args[2], [10, 11])
         self.assertEqual(save.call_args.args[3], "完整介绍\n\n完整介绍")
         self.assertIsNone(self.store.pending(2, "villas"))
+
+    async def test_live_listing_is_published_to_owned_channel_after_index(self):
+        messages = [self.message(10)]
+        self.store.enqueue(2, "villas", [10], posts.START_AT.timestamp())
+        job = self.store.pending(2, "villas")
+        reader = SimpleNamespace(get_messages=AsyncMock(return_value=messages),
+                                 get_entity=AsyncMock(return_value=self.channel))
+        bot = SimpleNamespace(send_file=AsyncMock(return_value=SimpleNamespace(id=88)),
+                              send_message=AsyncMock())
+        target = SimpleNamespace(id=posts.TARGETS["villas"][2])
+        with patch.object(self.store, "request", side_effect=self.immediate), \
+                patch("service_ingest.download_post_media", AsyncMock(return_value=[
+                    {"kind": "photo", "filename": "2-10.jpg"}])), \
+                patch.object(posts, "save") as save, \
+                patch.object(posts, "local_media_path", side_effect=lambda name: self.directory / name), \
+                patch.object(posts, "post_id_for", return_value=7):
+            (self.directory / "2-10.jpg").write_bytes(b"photo")
+            await collect(reader, self.channel, "villas", self.store, job, bot=bot, target=target)
+        save.assert_called_once()
+        bot.send_file.assert_awaited()
+        self.assertEqual(bot.send_file.call_args.kwargs["caption"], "完整介绍")
+        self.assertNotIn("@contact", bot.send_file.call_args.kwargs["caption"])
+        self.assertEqual(
+            [button.text for row in bot.send_file.call_args.kwargs["buttons"] for button in row],
+            ["推荐服务", "昊天西港信息服务", "西港外送", "西港会所", "金边外送",
+             "小程序", "吉隆坡外送", "联系昊天"])
+        row = self.store.connection.execute("SELECT status,result_ids FROM jobs").fetchone()
+        self.assertEqual(row["status"], "sent")
+        self.assertEqual(row["result_ids"], "[88]")
+
+    async def test_album_listing_puts_navigation_buttons_on_followup_text(self):
+        photo = self.directory / "a.jpg"
+        video = self.directory / "b.mp4"
+        photo.write_bytes(b"photo")
+        video.write_bytes(b"video")
+        bot = SimpleNamespace(
+            send_file=AsyncMock(return_value=[SimpleNamespace(id=88), SimpleNamespace(id=89)]),
+            send_message=AsyncMock(return_value=SimpleNamespace(id=90)))
+        with patch.object(self.store, "request", side_effect=self.immediate), \
+                patch.object(posts, "local_media_path", side_effect=lambda name: self.directory / name):
+            result = await publish_listing(
+                bot, SimpleNamespace(id=1), self.store, "户型：两房",
+                [{"kind": "photo", "filename": "a.jpg"}, {"kind": "video", "filename": "b.mp4"}])
+        self.assertEqual(result, [88, 89, 90])
+        self.assertIsNone(bot.send_file.call_args.kwargs["buttons"])
+        self.assertEqual(
+            [button.text for row in bot.send_message.call_args.kwargs["buttons"] for button in row],
+            ["推荐服务", "昊天西港信息服务", "西港外送", "西港会所", "金边外送",
+             "小程序", "吉隆坡外送", "联系昊天"])
+        self.assertEqual(listing_button_message_id([
+            SimpleNamespace(id=88, message=""),
+            SimpleNamespace(id=89, message=""),
+            SimpleNamespace(id=90, message="户型：两房"),
+        ]), 90)
+
+    async def test_paused_live_listing_is_indexed_without_channel_publish(self):
+        messages = [self.message(10)]
+        self.store.enqueue(2, "villas", [10], posts.START_AT.timestamp())
+        job = self.store.pending(2, "villas")
+        reader = SimpleNamespace(get_messages=AsyncMock(return_value=messages),
+                                 get_entity=AsyncMock(return_value=self.channel))
+        bot = SimpleNamespace(send_file=AsyncMock(), send_message=AsyncMock())
+        with self.store.connection:
+            self.store.connection.execute(
+                "INSERT INTO service_settings(key,value) VALUES('channel_publish_paused',1)")
+        with patch.object(self.store, "request", side_effect=self.immediate), \
+                patch("service_ingest.download_post_media", AsyncMock(return_value=[])), \
+                patch.object(posts, "save") as save:
+            await collect(reader, self.channel, "villas", self.store, job,
+                          bot=bot, target=SimpleNamespace(id=1))
+        save.assert_called_once()
+        bot.send_file.assert_not_called()
+        bot.send_message.assert_not_called()
+        self.assertEqual(self.store.connection.execute("SELECT status FROM jobs").fetchone()[0], "sent")
+
+    async def test_historical_listing_is_indexed_without_channel_publish(self):
+        messages = [self.message(10)]
+        self.store.enqueue(2, "villas", [10], posts.START_AT.timestamp(), is_backfill=True)
+        job = self.store.pending(2, "villas")
+        reader = SimpleNamespace(get_messages=AsyncMock(return_value=messages),
+                                 get_entity=AsyncMock(return_value=self.channel))
+        bot = SimpleNamespace(send_file=AsyncMock(), send_message=AsyncMock())
+        with patch.object(self.store, "request", side_effect=self.immediate), \
+                patch("service_ingest.download_post_media", AsyncMock(return_value=[])), \
+                patch.object(posts, "save"):
+            await collect(reader, self.channel, "villas", self.store, job,
+                          bot=bot, target=SimpleNamespace(id=1))
+        bot.send_file.assert_not_called()
+        bot.send_message.assert_not_called()
+        self.assertEqual(self.store.connection.execute("SELECT status FROM jobs").fetchone()[0], "sent")
+
+    async def test_channel_backfill_publishes_saved_listing_and_skips_completed(self):
+        from service_ingest import publish_channel_backfill
+        media_path = self.directory / "villa.jpg"
+        media_path.write_bytes(b"photo")
+        row = {"id": 15, "job_key": "2:10", "body": "户型：两房\n联系人：秘密",
+               "media": [{"kind": "photo", "filename": "villa.jpg"}],
+               "published_at": posts.CHANNEL_BACKFILL_START.replace(tzinfo=None), "enabled": 1}
+        self.store.queue_channel_backfill("villas", [row])
+        item = self.store.pending_channel_backfill("villas")
+        bot = SimpleNamespace(send_file=AsyncMock(return_value=SimpleNamespace(id=91)),
+                              send_message=AsyncMock(return_value=SimpleNamespace(id=92)))
+        with patch.object(self.store, "request", side_effect=self.immediate), \
+                patch.object(posts, "channel_post", return_value=row), \
+                patch.object(posts, "local_media_path", return_value=media_path):
+            await publish_channel_backfill(bot, SimpleNamespace(id=1), self.store, "villas", item)
+        bot.send_file.assert_awaited()
+        self.assertEqual(bot.send_file.call_args.kwargs["caption"], "户型：两房")
+        self.assertEqual(
+            [len(row) for row in bot.send_file.call_args.kwargs["buttons"]], [2, 3, 3])
+        bot.send_message.assert_not_called()
+        done = self.store.connection.execute(
+            "SELECT status,result_ids FROM service_channel_posts WHERE post_id=15").fetchone()
+        self.assertEqual(done["status"], "done")
+        self.assertEqual(done["result_ids"], "[91]")
+        self.store.queue_channel_backfill("villas", [row])
+        self.assertIsNone(self.store.pending_channel_backfill("villas"))
 
     async def test_caption_recovery_checks_whole_album_and_persists_retry_delay(self):
         messages = [self.message(10, group=123), self.message(11, group=123)]
