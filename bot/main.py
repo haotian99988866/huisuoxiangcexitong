@@ -2,6 +2,7 @@ import os
 import re
 import logging
 import time
+import json
 from datetime import datetime, timezone
 
 import pymysql
@@ -110,11 +111,13 @@ from relay import (
 from delivery_age import extract_age
 import venue_content_monitor
 import coupon_campaign
+from username_mention_export import create_username_export
 
 load_dotenv()
 logger = logging.getLogger(__name__)
 performance_logger = logging.getLogger("attendance.performance")
 BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
+MAX_USERNAME_EXPORT_BYTES = 15 * 1024 * 1024
 
 
 class CouponBot(telebot.TeleBot):
@@ -717,6 +720,80 @@ def _is_admin_pending(message):
 def handle_admin(message):
     if message.from_user.id in admin_ids():
         send_panel(bot, message.chat.id, message.from_user.id, message.message_id)
+
+
+@bot.message_handler(commands=["username_excel"], chat_types=["private"])
+def handle_username_excel(message):
+    if message.from_user.id in admin_ids():
+        bot.reply_to(
+            message,
+            "无需先发送命令，直接在此私聊上传 Telegram 导出的 .json 文件"
+            "（最大 15 MB），我会自动返回去重 Excel。",
+        )
+
+
+def _is_admin_username_export(message):
+    return (
+        message.chat.type == "private"
+        and message.from_user.id in admin_ids()
+        and message.document is not None
+        and (message.document.file_name or "").lower().endswith(".json")
+    )
+
+
+@bot.message_handler(
+    func=_is_admin_username_export,
+    content_types=["document"],
+    chat_types=["private"],
+)
+def handle_username_excel_document(message):
+    user_id = message.from_user.id
+    document = message.document
+    if has_pending(user_id):
+        bot.reply_to(message, "请先完成或取消当前管理操作，再上传 JSON 文件。")
+        return
+    if document.file_size and document.file_size > MAX_USERNAME_EXPORT_BYTES:
+        bot.reply_to(message, "文件超过 15 MB，请直接上传较小的 JSON 文件。")
+        return
+
+    try:
+        telegram_file = bot.get_file(document.file_id)
+        if not telegram_file.file_path:
+            raise ValueError("Telegram 文件路径为空")
+        content = bot.download_file(telegram_file.file_path)
+        if len(content) > MAX_USERNAME_EXPORT_BYTES:
+            bot.reply_to(message, "文件超过 15 MB，请直接上传较小的 JSON 文件。")
+            return
+        payload = json.loads(content.decode("utf-8-sig"))
+        export = create_username_export(payload)
+        output_name = f"telegram_usernames_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
+        export.file.name = output_name
+        bot.send_document(
+            message.chat.id,
+            export.file,
+            visible_file_name=output_name,
+            caption=(
+                f"用户名去重完成：{export.unique_count} 个用户名，"
+                f"{export.occurrence_count} 条提及记录。"
+            ),
+        )
+        export.copyable_list.seek(0)
+        bot.send_document(
+            message.chat.id,
+            export.copyable_list,
+            visible_file_name=output_name.replace(".xlsx", ".txt"),
+            caption="可复制名单：UTF-8 纯文本，每行一个去重后的用户名。",
+        )
+    except (UnicodeDecodeError, ValueError) as error:
+        logger.info("Invalid username export from admin %s: %s", user_id, type(error).__name__)
+        bot.reply_to(message, "JSON 格式或导出结构无效，请检查后直接重新上传。")
+    except (apihelper.ApiException, requests.RequestException, OSError) as error:
+        logger.error(
+            "Username export failed for admin %s: %s",
+            user_id,
+            type(error).__name__,
+        )
+        bot.reply_to(message, "文件处理或发送失败；请先检查已收到哪些文件，再决定是否重试。")
 
 
 @bot.message_handler(
