@@ -10,7 +10,7 @@ from telethon import types, errors
 
 from channel_sync import JobStore, complete_album, deliver, enqueue_new_messages, prepare_news_sources, reconcile_messages, single_instance, split_telegram_text, worker, run_with_recovery
 from news_sources import NEWS_SOURCES, announcement_job_key
-from channel_sync_clean import clean_text, clean_news_text, is_advertisement, is_news_advertisement, news_emoji_count, exceeds_news_limits, cleaned_news_emoji_count, is_news_maintenance_notice
+from channel_sync_clean import clean_text, clean_news_text, is_advertisement, is_news_advertisement, news_emoji_count, exceeds_news_limits, cleaned_news_emoji_count, is_news_maintenance_notice, contains_excluded_news_phrase
 from news_dedupe import normalized_body
 
 
@@ -163,6 +163,21 @@ class CleanTextTests(unittest.TestCase):
         self.assertFalse(is_advertisement(text))
         for text in ("#付费广告\n内容", "\u200b#付費廣告：内容"):
             self.assertTrue(is_news_advertisement(text))
+
+    def test_excluded_news_phrases_match_anywhere_after_normalization(self):
+        for text in (
+            "电报会员抽奖",
+            "警方提醒：谨防电报会员抽奖骗局",
+            "活动说明\n#此次活动由本台主办",
+            "抽奖海报\n＃此次活动由赞助商提供",
+            "电\u200b报会员抽奖",
+            "正文#此次活动由合作方承担费用",
+        ):
+            with self.subTest(text=text):
+                self.assertTrue(contains_excluded_news_phrase(text))
+        for text in (None, "", "会员抽奖活动开始", "此次活动由主办方负责", "#新闻：警方通报"):
+            with self.subTest(text=text):
+                self.assertFalse(contains_excluded_news_phrase(text))
 
     def test_advertisement_labels_and_news_distinguished(self):
         for text in ["#付费广告\n推广内容", "**#付费广告**\n推广内容",
@@ -427,8 +442,8 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
             [call.args[0].channel_id for call in self.user.get_input_entity.await_args_list],
             [ident for _, ident in NEWS_SOURCES],
         )
-        self.assertEqual(len(sources), 8)
-        self.assertEqual((channels[-1].username, channels[-1].id), ("vip20th", 2296480093))
+        self.assertEqual(len(sources), 13)
+        self.assertEqual((channels[-1].username, channels[-1].id), ("sii76", 1467171352))
         self.assertEqual(boundaries[channels[0].id], 20)
         self.assertEqual(self.store.progress(channels[0].id, "2", 999)["scanned_id"], 25)
         for index, channel in enumerate(channels[1:], 1):
@@ -611,6 +626,23 @@ class SyncTests(unittest.IsolatedAsyncioTestCase):
         self.user.download_media.assert_not_awaited()
         self.bot.send_file.assert_not_awaited()
         self.bot.send_message.assert_not_awaited()
+
+    async def test_excluded_news_phrase_skips_before_download(self):
+        await self.publish([self.message("警方通报：电报会员抽奖活动", types.MessageMediaPhoto())])
+        self.assertEqual(self.status(), "skipped")
+        row = self.store.connection.execute("SELECT error FROM jobs").fetchone()
+        self.assertIn("Excluded news phrase", row["error"])
+        self.user.download_media.assert_not_awaited()
+        self.bot.send_file.assert_not_awaited()
+        self.bot.send_message.assert_not_awaited()
+
+    async def test_excluded_news_phrase_in_album_excludes_entire_album(self):
+        photo = types.MessageMediaPhoto()
+        await self.publish([self.message(None, photo),
+                            self.message("现场说明\n#此次活动由赞助商提供", photo)], (10, 11))
+        self.user.download_media.assert_not_awaited()
+        self.bot.send_file.assert_not_awaited()
+        self.assertEqual(self.status(), "skipped")
 
     async def test_empty_cleaned_text_is_skipped(self):
         await self.publish([self.message("https://example.com @contact")])

@@ -70,7 +70,7 @@ SEED_LINKS = (
      "外送导航菜单"),
     ("delivery.160", "delivery", None, 50, "160", "https://t.me/jinb201",
      "外送导航菜单"),
-    ("delivery.kh", "delivery", None, 60, "金边外送", "https://t.me/haotianfl99988866",
+    ("delivery.kh", "delivery", None, 60, "金边外送", "https://t.me/jbwa101",
      "主导航频道新帖"),
     ("welfare.ai", "welfare", "welfare", 10, "Ai动漫小说", "https://t.me/htwssp",
      "福利专区新帖"),

@@ -19,7 +19,7 @@ import pymysql
 from telethon import TelegramClient, events, errors, types, utils
 
 from channel_sync_clean import clean_news_text, is_news_advertisement, exceeds_news_limits, cleaned_news_emoji_count
-from channel_sync_clean import is_news_maintenance_notice, label_news_backfill
+from channel_sync_clean import contains_excluded_news_phrase, is_news_maintenance_notice, label_news_backfill
 from operations_health import ensure_health_table, record_worker_failure, record_worker_heartbeat
 from news_sources import NEWS_SOURCES, announcement_job_key
 from news_dedupe import NewsDeduper, MIN_SIMILAR_LENGTH, media_digest, normalized_body, seed_recent_news
@@ -330,6 +330,10 @@ async def deliver(user, bot, source, target, store, job, directory):
     if any(is_news_advertisement(message.message) for message in messages):
         store.update(job, "skipped", error="Advertisement label or promotional template; entire job excluded.")
         logger.info("Skipped advertisement job %s", job["job_key"])
+        return
+    if any(contains_excluded_news_phrase(message.message) for message in messages):
+        store.update(job, "skipped", error="Excluded news phrase; entire job excluded.")
+        logger.info("Skipped excluded phrase job %s", job["job_key"])
         return
     captions = [clean_news_text(message.message, message.entities) for message in messages]
     if (any(exceeds_news_limits(text) for text in captions)
@@ -684,6 +688,15 @@ async def run(mode, directory, news_only=False):
                     logger.exception("Check notice worker stopped; retrying in 60 seconds")
                     await asyncio.sleep(60)
 
+        async def monitor_channel_clones():
+            from channel_clone import worker as clone_worker
+            while True:
+                try:
+                    await clone_worker(user, bot, directory)
+                except (RuntimeError, OSError, ValueError, sqlite3.Error, pymysql.MySQLError, errors.RPCError):
+                    logger.exception("Channel clone worker stopped; retrying in 60 seconds")
+                    await asyncio.sleep(60)
+
         logger.info("READY: news sources=%s -> @haotiancm99988866; news_only=%s",
                     ",".join(name for name, _ in NEWS_SOURCES), news_only)
         async with asyncio.TaskGroup() as tasks:
@@ -699,6 +712,7 @@ async def run(mode, directory, news_only=False):
                 tasks.create_task(monitor_long_albums())
                 tasks.create_task(monitor_model_photos())
                 tasks.create_task(monitor_check_alerts())
+                tasks.create_task(monitor_channel_clones())
             tasks.create_task(worker(user, bot, sources, target, store, directory))
             tasks.create_task(announcement_worker(bot, target, store))
             tasks.create_task(giveaway_worker(giveaway_alerts, token))

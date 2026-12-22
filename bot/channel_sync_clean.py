@@ -144,6 +144,16 @@ def strip_news_backfill_label(body):
     return body
 
 
+NEWS_EXCLUDE_PHRASES = ("电报会员抽奖", "#此次活动由")
+
+
+def contains_excluded_news_phrase(text):
+    """Skip a news post when either designated phrase appears anywhere."""
+    normalized = unicodedata.normalize("NFKC", text or "")
+    normalized = "".join(char for char in normalized if unicodedata.category(char) != "Cf")
+    return any(phrase in normalized for phrase in NEWS_EXCLUDE_PHRASES)
+
+
 def is_news_maintenance_notice(text):
     normalized = unicodedata.normalize("NFKC", text or "")
     normalized = "".join(char for char in normalized if unicodedata.category(char) != "Cf")

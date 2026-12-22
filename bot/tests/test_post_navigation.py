@@ -69,7 +69,7 @@ class NavigationTests(unittest.TestCase):
         self.assertEqual([button["url"] for button in rows[0]],
                          ["https://t.me/+zuAAQWyth-xmN2Q1", "https://t.me/haotianjinbian99988866"])
         self.assertEqual([button["url"] for button in rows[1]],
-                         ["https://t.me/qihaogg01", "https://t.me/wnshs01", "https://t.me/haotianfl99988866"])
+                         ["https://t.me/qihaogg01", "https://t.me/wnshs01", "https://t.me/jbwa101"])
         self.assertEqual([button["url"] for button in rows[2]],
                          ["https://t.me/haotianzhaopian_bot?startapp=venue",
                           "https://t.me/haotianhd99988866", "https://t.me/haotian99988866"])
@@ -93,7 +93,7 @@ class NavigationTests(unittest.TestCase):
                           "https://t.me/sbhui01",
                           "https://t.me/+zuAAQWyth-xmN2Q1", "https://t.me/haotianjinbian99988866",
                           "https://t.me/haotianhd99988866", "https://t.me/qihaogg01",
-                          "https://t.me/haotianfl99988866",
+                          "https://t.me/jbwa101",
                           "https://t.me/haotianzhaopian_bot?startapp=venue",
                           "https://t.me/haotianyl99988866", "https://t.me/haotian99988866"])
         self.assertEqual([button["style"] for button in venue_rows[0]],
@@ -115,7 +115,7 @@ class NavigationTests(unittest.TestCase):
         self.assertEqual([button["url"] for row in activity_rows for button in row],
                          ["https://t.me/+zuAAQWyth-xmN2Q1", "https://t.me/haotianjinbian99988866",
                           "https://t.me/wnshs01", "https://t.me/qihaogg01",
-                          "https://t.me/haotianfl99988866",
+                          "https://t.me/jbwa101",
                           "https://t.me/haotianzhaopian_bot?startapp=venue",
                           "https://t.me/haotianyl99988866", "https://t.me/haotian99988866"])
         self.assertEqual([button["style"] for button in activity_rows[0]], ["primary", "primary"])
@@ -184,6 +184,7 @@ class NavigationTests(unittest.TestCase):
         for chat_id in (
             navigation.ACTIVITY_CHANNEL_ID, navigation.KH_CHANNEL_ID,
             navigation.VENUE_CHANNEL_ID, navigation.DELIVERY_CHANNEL_ID,
+            navigation.CHANNEL_ID, -1005904427825, -1005863266410,
         ):
             self.assertIn(chat_id, navigation.NO_AUTO_NAVIGATION_CHANNEL_IDS)
             self.assertFalse(navigation.accepts(message(chat=chat_id)))
@@ -270,15 +271,16 @@ class NavigationTests(unittest.TestCase):
             for kind in ("text", "photo", "video"):
                 post = message()
                 post.content_type = kind
-                self.assertTrue(navigation.accepts(post))
+                self.assertFalse(navigation.accepts(post))
                 self.assertTrue(navigation.accepts(message(chat=navigation.GROUP_ID, user=owner)))
             for post in (message(chat=-100999), message(chat=navigation.GROUP_ID),
                          message(chat=navigation.GROUP_ID, user=SimpleNamespace(id=456, is_bot=False)),
-                         message(user=SimpleNamespace(id=1, is_bot=True))):
+                         message(user=SimpleNamespace(id=1, is_bot=True)),
+                         message(chat=navigation.CHANNEL_ID)):
                 self.assertFalse(navigation.accepts(post))
             for attr, value in (("is_automatic_forward", True), ("via_bot", owner),
                                 ("text", navigation.NAVIGATION_TEXT), ("content_type", "new_chat_members")):
-                post = message()
+                post = message(chat=navigation.GROUP_ID, user=owner)
                 setattr(post, attr, value)
                 self.assertFalse(navigation.accepts(post))
 
@@ -314,7 +316,8 @@ class NavigationTests(unittest.TestCase):
         channels = {-1002219327758, -1002242032486, -1002242001555,
                     -1002219602447, -1002257887031, -1002433638615,
                     navigation.ACTIVITY_CHANNEL_ID, navigation.KH_CHANNEL_ID,
-                    navigation.VENUE_CHANNEL_ID, navigation.DELIVERY_CHANNEL_ID}
+                    navigation.VENUE_CHANNEL_ID, navigation.DELIVERY_CHANNEL_ID,
+                    navigation.CHANNEL_ID, -1005904427825, -1005863266410}
         self.assertEqual(navigation.NO_AUTO_NAVIGATION_CHANNEL_IDS, channels)
         bot = Mock()
         for chat_id in channels:
@@ -332,29 +335,21 @@ class NavigationTests(unittest.TestCase):
         bot = Mock()
         bot.send_message.return_value = SimpleNamespace(message_id=9)
         bot.edit_message_reply_markup.return_value = SimpleNamespace(message_id=1)
-        for chat in (navigation.CHANNEL_ID, navigation.GROUP_ID):
-            row = {"chat_id": chat, "post_key": "message:1", "first_message_id": 1}
-            with patch("post_navigation.update") as update:
-                navigation.deliver(bot, row)
-                update.assert_called_once_with(row, "sent", result_id=1 if chat == navigation.CHANNEL_ID else 9)
-            if chat == navigation.GROUP_ID:
-                options = bot.send_message.call_args.kwargs
-                self.assertTrue(options["disable_notification"])
-                self.assertEqual(options["reply_parameters"].message_id, 1)
-                self.assertFalse(options["reply_parameters"].allow_sending_without_reply)
-                self.assertEqual(options["reply_markup"].to_dict(), navigation.keyboard().to_dict())
-            else:
-                options = bot.edit_message_reply_markup.call_args.kwargs
-                self.assertEqual(options["message_id"], 1)
-                self.assertNotIn("reply_parameters", options)
-                self.assertEqual(options["reply_markup"].to_dict(),
-                                 navigation.channel_keyboard().to_dict())
+        row = {"chat_id": navigation.GROUP_ID, "post_key": "message:1", "first_message_id": 1}
+        with patch("post_navigation.update") as update:
+            navigation.deliver(bot, row)
+            update.assert_called_once_with(row, "sent", result_id=9)
+        options = bot.send_message.call_args.kwargs
+        self.assertTrue(options["disable_notification"])
+        self.assertEqual(options["reply_parameters"].message_id, 1)
+        self.assertFalse(options["reply_parameters"].allow_sending_without_reply)
+        self.assertEqual(options["reply_markup"].to_dict(), navigation.keyboard().to_dict())
         row = {"chat_id": navigation.CHANNEL_ID, "post_key": "album:12", "first_message_id": 1,
                "album_captions": json.dumps({"1": {"text": "", "entities": []}})}
         with patch("post_navigation.update") as update:
             navigation.deliver(bot, row)
-            update.assert_called_once_with(row, "sent", result_id=9)
-        self.assertNotIn("reply_parameters", bot.send_message.call_args.kwargs)
+            update.assert_called_once_with(row, "skipped", "Automatic navigation disabled for this channel")
+        bot.send_message.assert_called_once()
 
     def test_target_handlers_precede_existing_photo_and_text_handlers(self):
         import main
@@ -379,8 +374,9 @@ class NavigationTests(unittest.TestCase):
 
     def test_rate_limit_and_unknown_send_do_not_duplicate(self):
         bot = Mock()
-        row = {"chat_id": navigation.CHANNEL_ID, "post_key": "album:1", "first_message_id": 1,
-               "album_captions": json.dumps({"1": {"text": "", "entities": []}})}
+        row = {"chat_id": navigation.FEEDBACK_CHANNEL_ID, "post_key": "album:1", "first_message_id": 1,
+               "last_message_id": 1,
+               "album_captions": json.dumps({"1": {"text": "介绍", "entities": []}})}
         cases = (
             (apihelper.ApiTelegramException("sendMessage", None, {
                 "error_code": 429, "description": "limited", "parameters": {"retry_after": 45}}),
@@ -404,11 +400,9 @@ class NavigationTests(unittest.TestCase):
         row = {"chat_id": navigation.CHANNEL_ID, "post_key": "message:1", "first_message_id": 1}
         with patch("post_navigation.update") as update:
             navigation.deliver(bot, row)
-        update.assert_called_once_with(row, "sent", result_id=1)
+        update.assert_called_once_with(row, "skipped", "Automatic navigation disabled for this channel")
         bot.send_message.assert_not_called()
-        self.assertNotIn("text", bot.edit_message_reply_markup.call_args.kwargs)
-        self.assertEqual(bot.edit_message_reply_markup.call_args.kwargs["reply_markup"].to_dict(),
-                         navigation.channel_keyboard().to_dict())
+        bot.edit_message_reply_markup.assert_not_called()
 
     def test_auto_navigation_posts_use_the_channel_specific_keyboard(self):
         bot = Mock()
@@ -487,7 +481,8 @@ class NavigationTests(unittest.TestCase):
     def test_album_captions_move_to_button_message_after_confirmed_send(self):
         bot = Mock()
         bot.send_message.return_value = SimpleNamespace(message_id=9)
-        row = {"chat_id": navigation.CHANNEL_ID, "post_key": "album:1", "first_message_id": 1,
+        row = {"chat_id": navigation.FEEDBACK_CHANNEL_ID, "post_key": "album:1", "first_message_id": 1,
+               "last_message_id": 2,
                "album_captions": json.dumps({
                    "1": {"text": "😀介绍", "entities": [{"type": "bold", "offset": 2, "length": 2}]},
                    "2": {"text": "详情", "entities": [{"type": "italic", "offset": 0, "length": 2}]},
@@ -502,7 +497,8 @@ class NavigationTests(unittest.TestCase):
         self.assertEqual(update.call_args.args[1], "sent")
 
     def test_caption_is_never_removed_on_send_failure_or_edit_during_send(self):
-        row = {"chat_id": navigation.CHANNEL_ID, "post_key": "album:1", "first_message_id": 1,
+        row = {"chat_id": navigation.FEEDBACK_CHANNEL_ID, "post_key": "album:1", "first_message_id": 1,
+               "last_message_id": 1,
                "album_captions": json.dumps({"1": {"text": "介绍", "entities": []}})}
         bot = Mock()
         bot.send_message.side_effect = ConnectionError("unknown")
@@ -522,7 +518,8 @@ class NavigationTests(unittest.TestCase):
 
     def test_excess_album_caption_is_not_sent_or_removed(self):
         bot = Mock()
-        row = {"chat_id": navigation.CHANNEL_ID, "post_key": "album:1", "first_message_id": 1,
+        row = {"chat_id": navigation.FEEDBACK_CHANNEL_ID, "post_key": "album:1", "first_message_id": 1,
+               "last_message_id": 1,
                "album_captions": json.dumps({"1": {"text": "😀" * 2049, "entities": []}})}
         with patch("post_navigation.update") as update, self.assertLogs("post_navigation"):
             navigation.deliver(bot, row)
@@ -631,7 +628,7 @@ class NavigationQueueTests(unittest.TestCase):
 
     def test_album_aggregates_out_of_order_members_and_duplicate_updates(self):
         for ident in (3, 1, 2, 3):
-            navigation.enqueue(message(ident=ident, album="album1"))
+            navigation.enqueue(message(ident=ident, chat=navigation.FEEDBACK_CHANNEL_ID, album="album1"))
         rows = self.sql("SELECT * FROM post_navigation_jobs")
         self.assertEqual(len(rows), 1)
         self.assertEqual((rows[0]["first_message_id"], rows[0]["last_message_id"]), (1, 3))
@@ -641,16 +638,16 @@ class NavigationQueueTests(unittest.TestCase):
         self.assertIsNotNone(row)
         self.assertIsNone(navigation.claim())
         navigation.update(row, "sent", result_id=100)
-        navigation.enqueue(message(ident=4, album="album1"))
+        navigation.enqueue(message(ident=4, chat=navigation.FEEDBACK_CHANNEL_ID, album="album1"))
         self.assertIsNone(navigation.claim())
         self.assertEqual(self.sql("SELECT status,result_id FROM post_navigation_jobs"),
                          [{"status": "sent", "result_id": 100}])
 
     def test_album_captions_and_edits_are_saved_until_delivery(self):
-        first = message(ident=1, album="album1")
+        first = message(ident=1, chat=navigation.FEEDBACK_CHANNEL_ID, album="album1")
         first.caption = "原说明"
         navigation.enqueue(first)
-        navigation.enqueue(message(ident=2, album="album1"))
+        navigation.enqueue(message(ident=2, chat=navigation.FEEDBACK_CHANNEL_ID, album="album1"))
         first.caption = "修改后的说明"
         first.edit_date = 100
         navigation.capture_album_edit(first)
@@ -686,10 +683,10 @@ class NavigationQueueTests(unittest.TestCase):
         self.assertEqual(self.sql("SELECT caption_changed FROM post_navigation_jobs")[0]["caption_changed"], 1)
 
     def test_album_delivery_clears_captured_caption_only_after_success(self):
-        first = message(ident=1, album="album1")
+        first = message(ident=1, chat=navigation.FEEDBACK_CHANNEL_ID, album="album1")
         first.caption = "频道原说明"
         navigation.enqueue(first)
-        navigation.enqueue(message(ident=2, album="album1"))
+        navigation.enqueue(message(ident=2, chat=navigation.FEEDBACK_CHANNEL_ID, album="album1"))
         self.sql("UPDATE post_navigation_jobs SET due_at=UTC_TIMESTAMP()")
         row = navigation.claim()
         bot = Mock()
@@ -697,14 +694,14 @@ class NavigationQueueTests(unittest.TestCase):
         navigation.deliver(bot, row)
         self.assertEqual(bot.send_message.call_args.args[1], "频道原说明")
         bot.edit_message_caption.assert_called_once_with(
-            "", chat_id=navigation.CHANNEL_ID, message_id=1, timeout=20)
+            "", chat_id=navigation.FEEDBACK_CHANNEL_ID, message_id=1, timeout=20)
         result = self.sql("SELECT status,result_id,album_captions FROM post_navigation_jobs")
         self.assertEqual(result, [{"status": "sent", "result_id": 3, "album_captions": None}])
 
     def test_single_post_edit_requeues_when_buttons_missing(self):
-        navigation.enqueue(message(ident=14701))
+        navigation.enqueue(message(ident=14701, chat=navigation.FEEDBACK_CHANNEL_ID))
         self.sql("UPDATE post_navigation_jobs SET status='sent',result_id=14701,due_at=UTC_TIMESTAMP()")
-        edited = message(ident=14701)
+        edited = message(ident=14701, chat=navigation.FEEDBACK_CHANNEL_ID)
         edited.reply_markup = None
         navigation.capture_post_edit(edited)
         row = self.sql("SELECT status,error,result_id FROM post_navigation_jobs"
@@ -718,20 +715,20 @@ class NavigationQueueTests(unittest.TestCase):
         bot.edit_message_reply_markup.return_value = SimpleNamespace(message_id=14701)
         navigation.deliver(bot, claimed)
         markup = bot.edit_message_reply_markup.call_args.kwargs["reply_markup"]
-        self.assertEqual(markup.to_dict(), navigation.channel_keyboard().to_dict())
+        self.assertEqual(markup.to_dict(), navigation.channel_navigation_keyboard().to_dict())
 
     def test_single_post_edit_skips_when_buttons_already_match(self):
-        navigation.enqueue(message(ident=14701))
+        navigation.enqueue(message(ident=14701, chat=navigation.FEEDBACK_CHANNEL_ID))
         self.sql("UPDATE post_navigation_jobs SET status='sent',result_id=14701")
-        edited = message(ident=14701)
-        edited.reply_markup = navigation.channel_keyboard()
+        edited = message(ident=14701, chat=navigation.FEEDBACK_CHANNEL_ID)
+        edited.reply_markup = navigation.channel_navigation_keyboard()
         navigation.capture_post_edit(edited)
         self.assertEqual(self.sql("SELECT status FROM post_navigation_jobs"), [{"status": "sent"}])
 
     def test_single_post_edit_does_not_interrupt_sending(self):
-        navigation.enqueue(message(ident=14701))
+        navigation.enqueue(message(ident=14701, chat=navigation.FEEDBACK_CHANNEL_ID))
         self.sql("UPDATE post_navigation_jobs SET status='sending',error='in flight'")
-        edited = message(ident=14701)
+        edited = message(ident=14701, chat=navigation.FEEDBACK_CHANNEL_ID)
         edited.reply_markup = None
         navigation.capture_post_edit(edited)
         self.assertEqual(self.sql("SELECT status,error FROM post_navigation_jobs"),
@@ -741,6 +738,7 @@ class NavigationQueueTests(unittest.TestCase):
         for chat_id in (
             navigation.ACTIVITY_CHANNEL_ID, navigation.KH_CHANNEL_ID,
             navigation.VENUE_CHANNEL_ID, navigation.DELIVERY_CHANNEL_ID,
+            navigation.CHANNEL_ID,
         ):
             with self.subTest(chat_id=chat_id):
                 self.sql("DELETE FROM post_navigation_jobs")
@@ -754,7 +752,7 @@ class NavigationQueueTests(unittest.TestCase):
         disabled.reply_markup = None
         navigation.capture_post_edit(disabled)
         self.assertEqual(len(self.sql("SELECT * FROM post_navigation_jobs")), 0)
-        album = message(ident=1, album="album1")
+        album = message(ident=1, chat=navigation.FEEDBACK_CHANNEL_ID, album="album1")
         album.caption = "相册说明"
         navigation.enqueue(album)
         album.caption = "改过的说明"
@@ -780,7 +778,7 @@ class NavigationQueueTests(unittest.TestCase):
         self.assertIsNotNone(navigation.claim())
 
     def test_duplicate_does_not_extend_album_quiet_period(self):
-        navigation.enqueue(message(ident=5, album="album1"))
+        navigation.enqueue(message(ident=5, chat=navigation.FEEDBACK_CHANNEL_ID, album="album1"))
         self.sql("UPDATE post_navigation_jobs SET due_at=UTC_TIMESTAMP()")
-        navigation.enqueue(message(ident=5, album="album1"))
+        navigation.enqueue(message(ident=5, chat=navigation.FEEDBACK_CHANNEL_ID, album="album1"))
         self.assertIsNotNone(navigation.claim())

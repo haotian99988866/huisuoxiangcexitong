@@ -36,6 +36,7 @@ NO_AUTO_NAVIGATION_CHANNEL_IDS = frozenset(
     if config["venue_id"] in range(4, 10)
 ) | frozenset((
     ACTIVITY_CHANNEL_ID, KH_CHANNEL_ID, VENUE_CHANNEL_ID, DELIVERY_CHANNEL_ID,
+    CHANNEL_ID, -1005904427825, -1005863266410,
 ))
 CHANNEL_POST_CONTENT_TYPES = tuple(dict.fromkeys(("text", *util.content_type_media)))
 VENUE_MENU_URL = "https://t.me/wnshs01/22455"
@@ -115,7 +116,7 @@ VENUE_HUB_LAYOUT = (
     (("miniapp", "小程序", "success"), ("nav.home", "返回导航", "primary"),
      ("contact.haotian", "", "success")),
 )
-# 西港外送／吉隆坡外送／金边外送／西港会所总频道已停用本频道自动挂按钮。
+# 西港外送／吉隆坡外送／金边外送／西港会所总频道及主导航频道已停用本频道自动挂按钮。
 AUTO_NAVIGATION_CHANNEL_IDS = frozenset((
     FEEDBACK_CHANNEL_ID, WELFARE_CHANNEL_ID,
     *DELIVERY_SUBCHANNEL_IDS,
@@ -518,7 +519,8 @@ def _requeue_single_message(message):
 
 def capture_album_edit(message):
     album = getattr(message, "media_group_id", None)
-    if message.chat.id not in (CHANNEL_ID, FEEDBACK_CHANNEL_ID) or not album:
+    if (message.chat.id not in (CHANNEL_ID, FEEDBACK_CHANNEL_ID) or not album
+            or message.chat.id in NO_AUTO_NAVIGATION_CHANNEL_IDS):
         return
     conn = get_conn()
     try:

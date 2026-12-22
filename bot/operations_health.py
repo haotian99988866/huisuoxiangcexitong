@@ -258,6 +258,8 @@ def snapshot():
     components = [
         _component(jobs_path, "channel_listener", "频道监听", "channel_listener", include_queue=False),
         _component(jobs_path, "channel_forwarder", "频道消息转发", "channel_forwarder"),
+        _component(directory / "channel-clone.sqlite3", "channel_clone", "频道内容克隆",
+                   "channel_clone"),
         _component(jobs_path, "channel_reconciliation", "频道补扫", "channel_reconciliation",
                    include_queue=False),
         _component(jobs_path, "announcement_indexer", "公告入库", "announcement_indexer",
