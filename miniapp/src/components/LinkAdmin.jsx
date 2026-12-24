@@ -94,7 +94,7 @@ export default function LinkAdmin() {
       <button type="button" disabled={busy} onClick={load}>{busy ? '处理中…' : '刷新'}</button>
     </div>
     <p className="admin-hint">
-      同一链接只对应一个按钮名称。保存后只影响新菜单、新帖按钮和新入口，已发出的历史按钮和链接不会改写。
+      不同入口可以使用相同链接，各自维护按钮名称。保存后只影响新菜单、新帖按钮和新入口，已发出的历史按钮和链接不会改写。
     </p>
     <div className="link-admin-toolbar">
       <label className="link-admin-search">

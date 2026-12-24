@@ -39,8 +39,8 @@ NO_AUTO_NAVIGATION_CHANNEL_IDS = frozenset(
     CHANNEL_ID, -1005904427825, -1005863266410,
 ))
 CHANNEL_POST_CONTENT_TYPES = tuple(dict.fromkeys(("text", *util.content_type_media)))
-VENUE_MENU_URL = "https://t.me/wnshs01/22455"
-DELIVERY_MENU_URL = "https://t.me/qihaogg01/24437"
+VENUE_MENU_URL = "https://t.me/wnshs01"
+DELIVERY_MENU_URL = "https://t.me/qihaogg01"
 CHECK_ALERT_LABEL = "查车 / 查证件"
 CHECK_ALERT_URL = "https://t.me/haotianxp999888666"
 VENUE_MENU_TEXT = "🏨 会所导航\n选择下方入口直达频道"

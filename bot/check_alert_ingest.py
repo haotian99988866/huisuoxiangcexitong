@@ -14,7 +14,7 @@ from channel_sync import complete_album, download_post_media, single_instance, s
 from channel_sync_clean import extract_map_urls, is_news_advertisement
 from operations_health import record_worker_failure, record_worker_heartbeat
 from link_registry import url as link_url
-from post_navigation import button_rows
+from post_navigation import MAIN_LAYOUT, button_rows
 from service_ingest import ServiceStore
 
 
@@ -29,12 +29,11 @@ MAP_FIRST_REPLY_ID = 0
 
 
 def navigation_buttons():
-    channel_urls = {
-        link_url("delivery.menu"): link_url("delivery.home"),
-        link_url("venue.menu"): link_url("venue.home"),
-    }
-    return [[Button.url(text, channel_urls.get(url, url), style=style)
-             for text, url, _, style in row] for row in button_rows()[1:]]
+    channel_keys = {"delivery.menu": "delivery.home", "venue.menu": "venue.home"}
+    return [[Button.url(text, link_url(channel_keys[key]) if key in channel_keys else url,
+                        style=style)
+             for (key, _, _), (text, url, _, style) in zip(layout, row)]
+            for layout, row in zip(MAIN_LAYOUT[1:], button_rows()[1:])]
 
 
 def prepare_navigation(store):

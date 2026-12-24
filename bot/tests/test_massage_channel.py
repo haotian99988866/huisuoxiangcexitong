@@ -7,6 +7,7 @@ import uuid
 
 import pymysql
 import attendance_parser
+import link_registry
 import massage_channel
 from db import get_conn
 from telebot.apihelper import ApiTelegramException
@@ -236,14 +237,15 @@ class MassageChannelTests(unittest.TestCase):
         self.assertEqual(rows[1][0]["url"], "https://t.me/haotianzhaopian_bot")
 
     def test_directory_and_attendance_buttons_use_venue_navigation(self):
-        rows = massage_channel._directory_markup().to_dict()["inline_keyboard"]
+        with patch.object(link_registry, "snapshot", return_value=link_registry.seed_map()):
+            rows = massage_channel._directory_markup().to_dict()["inline_keyboard"]
         self.assertEqual([[button["text"] for button in row] for row in rows], [
             ["东南亚大事件", "西港外送", "福利专区"],
             ["导航首页", "昊天机器人", "联系昊天"],
             ["查车 / 查证件"],
         ])
         self.assertEqual(rows[-1][0]["url"], "https://t.me/haotianxp999888666")
-        self.assertEqual(rows[0][1]["url"], "https://t.me/qihaogg01/24437")
+        self.assertEqual(rows[0][1]["url"], "https://t.me/qihaogg01")
         self.assertEqual(rows[0][1]["style"], "success")
 
     @patch.object(massage_channel, "schedule_directory_refresh")

@@ -9,6 +9,7 @@ from telebot import apihelper
 
 from config.channels import LISTEN_CHANNELS
 from db import get_conn
+import link_registry
 import post_navigation as navigation
 
 
@@ -26,6 +27,11 @@ def without_check(test, rows):
 
 
 class NavigationTests(unittest.TestCase):
+    def setUp(self):
+        patcher = patch.object(link_registry, "snapshot", return_value=link_registry.seed_map())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_main_keyboard_uses_compact_category_entries(self):
         rows = navigation.keyboard().to_dict()["inline_keyboard"]
         self.assertEqual(sum(len(row) for row in rows), 8)
@@ -46,7 +52,7 @@ class NavigationTests(unittest.TestCase):
                          ["https://t.me/haotianzhaopian_bot", "https://t.me/haotian99988866"])
         urls = [button["url"] for row in rows for button in row]
         self.assertEqual(len(urls), 8)
-        self.assertNotIn("https://t.me/wnshs01", urls)
+        self.assertIn("https://t.me/wnshs01", urls)
         self.assertNotIn("https://t.me/haotianxp999888666", urls)
         self.assertNotIn("https://t.me/haotianxp", urls)
         self.assertNotIn("https://t.me/htwssp", urls)
@@ -151,7 +157,7 @@ class NavigationTests(unittest.TestCase):
                          ["https://t.me/haotianws99988866", "https://t.me/haotiantk99988866",
                           "https://t.me/jinb201", "https://t.me/haotiancm99988866",
                           navigation.VENUE_MENU_URL, "https://t.me/cryymk",
-                          "https://t.me/haotianyl99988866/14548", "https://t.me/haotianzhaopian_bot",
+                          "https://t.me/haotianyl99988866", "https://t.me/haotianzhaopian_bot",
                           "https://t.me/haotian99988866"])
         self.assertEqual([button["style"] for button in delivery_rows[0]],
                          ["primary", "primary", "primary"])
@@ -167,7 +173,7 @@ class NavigationTests(unittest.TestCase):
                           "导航首页", "昊天机器人", "联系昊天"])
         self.assertEqual([button["url"] for row in rows for button in row],
                          [navigation.DELIVERY_MENU_URL, "https://t.me/cryymk", navigation.VENUE_MENU_URL,
-                          "https://t.me/haotiancm99988866", "https://t.me/haotianyl99988866/14548",
+                          "https://t.me/haotiancm99988866", "https://t.me/haotianyl99988866",
                           "https://t.me/haotianzhaopian_bot", "https://t.me/haotian99988866"])
         for chat_id, keyboard in (
             (navigation.FEEDBACK_CHANNEL_ID, navigation.channel_navigation_keyboard()),
@@ -199,7 +205,7 @@ class NavigationTests(unittest.TestCase):
         ])
         self.assertEqual([[button["url"] for button in row] for row in venue_subchannel_rows], [
             ["https://t.me/haotiancm99988866", navigation.DELIVERY_MENU_URL, "https://t.me/cryymk"],
-            ["https://t.me/haotianyl99988866/14548", "https://t.me/haotianzhaopian_bot",
+            ["https://t.me/haotianyl99988866", "https://t.me/haotianzhaopian_bot",
              "https://t.me/haotian99988866"],
         ])
         self.assertEqual([[button["style"] for button in row] for row in venue_subchannel_rows], [
@@ -213,7 +219,7 @@ class NavigationTests(unittest.TestCase):
         ])
         self.assertEqual([[button["url"] for button in row] for row in subchannel_rows], [
             ["https://t.me/haotiancm99988866", navigation.VENUE_MENU_URL, "https://t.me/cryymk"],
-            ["https://t.me/haotianyl99988866/14548", "https://t.me/haotianzhaopian_bot",
+            ["https://t.me/haotianyl99988866", "https://t.me/haotianzhaopian_bot",
              "https://t.me/haotian99988866"],
         ])
         with self.assertRaises(ValueError):
@@ -258,7 +264,7 @@ class NavigationTests(unittest.TestCase):
         ])
         self.assertEqual([[button["url"] for button in row] for row in rows], [
             [navigation.DELIVERY_MENU_URL, "https://t.me/cryymk", navigation.VENUE_MENU_URL],
-            ["https://t.me/haotianyl99988866/14548", "https://t.me/haotianzhaopian_bot",
+            ["https://t.me/haotianyl99988866", "https://t.me/haotianzhaopian_bot",
              "https://t.me/haotian99988866"],
         ])
         self.assertEqual(navigation.NEWS_BUTTONS, tuple(

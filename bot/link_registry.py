@@ -22,7 +22,7 @@ URL_PATTERN = re.compile(
 LABEL_PATTERN = re.compile(r"^[^\n\r]{1,32}$")
 CACHE_SECONDS = 2
 
-# Layout stays in code. Each URL has one canonical button name for new content.
+# Layout stays in code. Each entry has its own button name and URL.
 SEED_LINKS = (
     ("contact.haotian", "contact", None, 10, "联系昊天", "https://t.me/haotian99988866",
      "新菜单、频道按钮、档案按钮和联系入口"),
@@ -30,7 +30,7 @@ SEED_LINKS = (
      "新菜单、频道按钮、档案按钮和机器人入口"),
     ("nav.home", "contact", None, 30, "西港导航", "https://t.me/haotianyl99988866",
      "导航频道、档案入口、挂底文字和新菜单"),
-    ("nav.page", "contact", None, 40, "导航首页", "https://t.me/haotianyl99988866/14548",
+    ("nav.page", "contact", None, 40, "导航首页", "https://t.me/haotianyl99988866",
      "新闻按钮、会所／外送子菜单和活动导航"),
     ("activity", "info", None, 10, "活动", "https://t.me/haotianhd99988866",
      "主导航频道吉隆坡外送、主导航群新帖"),
@@ -44,7 +44,7 @@ SEED_LINKS = (
      "主导航、新闻、会所／外送菜单和文字导航"),
     ("info.jinbian", "info", None, 60, "昊天西港信息服务", "https://t.me/haotianjinbian99988866",
      "主导航频道新帖"),
-    ("venue.menu", "venue", None, 10, "西港会所", "https://t.me/wnshs01/22455",
+    ("venue.menu", "venue", None, 10, "西港会所", "https://t.me/wnshs01",
      "主导航、新闻、外送菜单和活动导航"),
     ("venue.home", "venue", None, 20, "西港会所", "https://t.me/wnshs01",
      "主导航频道新帖、查车提醒按钮指向会所频道首页"),
@@ -60,7 +60,7 @@ SEED_LINKS = (
      "会所导航菜单"),
     ("venue.wuxiang", "venue", None, 80, "五象会所", "https://t.me/haotianydl99988866",
      "会所导航菜单"),
-    ("delivery.menu", "delivery", None, 10, "西港外送", "https://t.me/qihaogg01/24437",
+    ("delivery.menu", "delivery", None, 10, "西港外送", "https://t.me/qihaogg01",
      "主导航、新闻、会所菜单和活动导航"),
     ("delivery.home", "delivery", None, 20, "西港外送", "https://t.me/qihaogg01",
      "主导航频道新帖、查车提醒按钮指向外送频道首页"),
@@ -112,11 +112,6 @@ _cache_lock = threading.Lock()
 _cache = None
 _cache_at = 0.0
 
-_seed_urls = [item[5] for item in SEED_LINKS]
-if len(_seed_urls) != len(set(_seed_urls)):
-    raise RuntimeError("Managed link seeds must use unique URLs")
-
-
 def seed_map():
     return {
         key: {
@@ -156,10 +151,16 @@ def ensure_tables():
                         used_by VARCHAR(255) NOT NULL,
                         revision INT NOT NULL DEFAULT 0,
                         updated_by BIGINT NULL,
-                        updated_at DATETIME NULL,
-                        UNIQUE KEY managed_links_url (url)
+                        updated_at DATETIME NULL
                     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"""
                 )
+                cur.execute("SHOW INDEX FROM managed_links WHERE Key_name = 'managed_links_url'")
+                if cur.fetchone():
+                    try:
+                        cur.execute("ALTER TABLE managed_links DROP INDEX managed_links_url")
+                    except pymysql.err.OperationalError as exc:
+                        if exc.args[0] != 1091:
+                            raise
                 cur.execute(
                     """CREATE TABLE IF NOT EXISTS managed_link_audit (
                         request_id CHAR(32) PRIMARY KEY,
@@ -355,14 +356,6 @@ def save(data, actor_id):
                 return {"ok": True, "unchanged": True, "revision": revision}
 
             cur.execute(
-                "SELECT link_key FROM managed_links WHERE url = %s AND link_key <> %s",
-                (url_value, link_key),
-            )
-            conflict = cur.fetchone()
-            if conflict:
-                raise ValueError("同一链接只能对应一条记录，请先修改已占用该链接的入口")
-
-            cur.execute(
                 """UPDATE managed_links
                    SET label = %s, url = %s, revision = revision + 1,
                        updated_by = %s, updated_at = %s
@@ -383,7 +376,7 @@ def save(data, actor_id):
     except pymysql.err.IntegrityError as exc:
         conn.rollback()
         if exc.args[0] == 1062:
-            raise RecordConflict("操作编号或链接已存在，请刷新核对") from exc
+            raise RecordConflict("操作编号已存在，请刷新核对") from exc
         raise
     except Exception:
         conn.rollback()

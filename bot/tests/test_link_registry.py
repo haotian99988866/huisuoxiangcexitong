@@ -21,14 +21,17 @@ class LinkRegistryTests(unittest.TestCase):
             **changes,
         }
 
-    def test_seed_urls_are_unique_and_https(self):
+    def test_seed_urls_and_labels(self):
         urls = [item[5] for item in link_registry.SEED_LINKS]
-        self.assertEqual(len(urls), len(set(urls)))
         self.assertTrue(all(url.startswith("https://t.me/") for url in urls))
-        labels = {item[5]: item[4] for item in link_registry.SEED_LINKS}
-        self.assertEqual(labels["https://t.me/haotian99988866"], "联系昊天")
-        self.assertEqual(labels["https://t.me/haotianzhaopian_bot"], "昊天机器人")
-        self.assertEqual(labels["https://t.me/haotianyl99988866"], "西港导航")
+        entries = link_registry.seed_map()
+        for key, label, url in (
+            ("nav.page", "导航首页", "https://t.me/haotianyl99988866"),
+            ("venue.menu", "西港会所", "https://t.me/wnshs01"),
+            ("delivery.menu", "西港外送", "https://t.me/qihaogg01"),
+        ):
+            self.assertEqual((entries[key]["label"], entries[key]["url"]), (label, url))
+        self.assertEqual(entries["nav.home"]["label"], "西港导航")
 
     def test_invalid_save_is_rejected_before_database_access(self):
         with patch.object(link_registry, "_admin"), patch.object(link_registry, "get_conn") as get_conn_mock:
@@ -61,8 +64,8 @@ class LinkRegistryTests(unittest.TestCase):
         with patch.object(link_registry, "ensure_tables", side_effect=RuntimeError("db down")), \
                 self.assertLogs("link_registry", level="ERROR"):
             data = link_registry.snapshot()
+            self.assertEqual(link_registry.label("bot.main"), "昊天机器人")
         self.assertEqual(data["contact.haotian"]["url"], "https://t.me/haotian99988866")
-        self.assertEqual(link_registry.label("bot.main"), "昊天机器人")
 
 
 class LinkRegistryDatabaseTests(unittest.TestCase):
@@ -146,13 +149,32 @@ class LinkRegistryDatabaseTests(unittest.TestCase):
                 "confirmed": True,
             }, 1)
 
-    def test_duplicate_url_is_rejected(self):
-        with self.assertRaises(ValueError):
-            link_registry.save({
-                "link_key": "contact.haotian",
-                "label": "联系昊天",
-                "url": "https://t.me/haotianzhaopian_bot",
-                "revision": 0,
-                "request_id": "e" * 32,
-                "confirmed": True,
-            }, 1)
+    def test_duplicate_url_can_be_saved_with_independent_label(self):
+        result = link_registry.save({
+            "link_key": "contact.haotian",
+            "label": "联系昊天",
+            "url": "https://t.me/haotianzhaopian_bot",
+            "revision": 0,
+            "request_id": "e" * 32,
+            "confirmed": True,
+        }, 1)
+        self.assertEqual(result["revision"], 1)
+        self.assertEqual(link_registry.url("contact.haotian"), link_registry.url("bot.main"))
+        self.assertEqual(link_registry.label("contact.haotian"), "联系昊天")
+        self.assertEqual(link_registry.label("bot.main"), "昊天机器人")
+
+    def test_legacy_unique_index_is_removed_before_seeding(self):
+        conn = self.connect()
+        try:
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM managed_links")
+                cur.execute("ALTER TABLE managed_links ADD UNIQUE KEY managed_links_url (url)")
+            conn.commit()
+        finally:
+            conn.close()
+        link_registry._tables_ready = False
+        link_registry.ensure_tables()
+        link_registry.invalidate_cache()
+        self.assertEqual(link_registry.url("nav.page"), link_registry.url("nav.home"))
+        self.assertEqual(link_registry.url("venue.menu"), link_registry.url("venue.home"))
+        self.assertEqual(link_registry.url("delivery.menu"), link_registry.url("delivery.home"))

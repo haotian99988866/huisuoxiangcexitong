@@ -16,6 +16,28 @@ from service_ingest import ServiceStore
 
 
 class CheckAlertTests(unittest.TestCase):
+    def test_navigation_only_maps_menu_keys_even_when_other_urls_match(self):
+        rows = (
+            (("activity", "https://t.me/activity", "", "primary"),),
+            (("外送", "https://t.me/shared", "", "success"),
+             ("福利", "https://t.me/shared", "", "primary"),
+             ("会所", "https://t.me/venue_menu", "", "success")),
+        )
+        layout = (
+            (("activity", "", "primary"),),
+            (("delivery.menu", "", "success"), ("welfare", "", "primary"),
+             ("venue.menu", "", "success")),
+        )
+        urls = {"delivery.home": "https://t.me/delivery_home",
+                "venue.home": "https://t.me/venue_home"}
+        with patch.object(ingest, "MAIN_LAYOUT", layout), \
+                patch.object(ingest, "button_rows", return_value=rows), \
+                patch.object(ingest, "link_url", side_effect=urls.__getitem__):
+            buttons = ingest.navigation_buttons()
+        self.assertEqual([button.type.url for button in buttons[0]],
+                         ["https://t.me/delivery_home", "https://t.me/shared",
+                          "https://t.me/venue_home"])
+
     def test_navigation_matches_telegram_decoded_button_styles(self):
         markup = types.ReplyInlineMarkup(rows=[
             types.KeyboardButtonRow(buttons=row) for row in ingest.navigation_buttons()])
